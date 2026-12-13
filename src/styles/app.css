@@ -34,7 +34,7 @@
   /* stacking order, lowest to highest (used as z-(--z-modal)) */
   --z-topbar: 20; --z-tabbar: 25; --z-overlay: 29; --z-drawer: 30; --z-skip: 50; --z-modal: 100; --z-toast: 200;
 
-  /* meaning tokens: light-dark(light value, dark value); the theme is chosen by color-scheme (system, or data-theme below) */
+  /* meaning tokens: light-dark(light value, dark value); the theme is chosen by color-scheme (light unless data-theme below says dark) */
   --bg: light-dark(var(--slate-100), var(--navy-900)); --card: light-dark(var(--white), var(--navy-800)); --soft: light-dark(var(--slate-50), var(--navy-750));
   --ink: light-dark(var(--slate-900), var(--navy-100)); --muted: light-dark(var(--slate-500), var(--navy-300));
   --line: light-dark(var(--slate-200), var(--navy-650));
@@ -57,7 +57,7 @@
   --display: 'Inter Variable', 'Segoe UI', 'Helvetica Neue', ui-sans-serif, system-ui, -apple-system, sans-serif;
   --body: var(--display);
   --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  color-scheme: light dark;
+  color-scheme: light; /* the default, whatever the device is set to */
 }
 :root[data-theme='light'] { color-scheme: light; }
 :root[data-theme='dark'] { color-scheme: dark; }

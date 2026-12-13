@@ -2,11 +2,9 @@ import { useEffect, useState } from 'react';
 import { Moon, Sun } from 'lucide-react';
 import { iconBtn } from './ui';
 
-const systemTheme = () => (window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-
 // Light or dark. The choice is saved on this device; index.html applies it before the page paints.
 export function ThemeToggle() {
-  const [theme, setTheme] = useState(() => document.documentElement.dataset.theme || systemTheme());
+  const [theme, setTheme] = useState(() => document.documentElement.dataset.theme || 'light');
   const flip = () => {
     const next = theme === 'dark' ? 'light' : 'dark';
     document.documentElement.dataset.theme = next;
