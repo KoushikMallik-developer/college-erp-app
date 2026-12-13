@@ -1,6 +1,7 @@
 import { getDoc, query, where } from 'firebase/firestore';
 import { useCtx } from '../../app/AuthProvider';
 import { tcol, tdoc } from '../../lib/tenant';
+import { currentEnrollment } from '../../lib/calc';
 import { list } from '../../lib/data';
 import { Alert, Button, Loading, Table, useAsync } from '../../components/ui';
 
@@ -16,7 +17,7 @@ function printTicket() {
 export default function ExamSchedule() {
   const { iid, profile, institution, today } = useCtx();
   const { data, loading, error } = useAsync(async () => {
-    const [enrollment] = await list(query(tcol(iid, 'enrollments'), where('studentId', '==', profile.studentId), where('status', '==', 'ACTIVE')));
+    const enrollment = currentEnrollment(await list(query(tcol(iid, 'enrollments'), where('studentId', '==', profile.studentId), where('status', '==', 'ACTIVE'))));
     if (!enrollment) return { papers: [] };
     const [exams, student] = await Promise.all([
       list(query(tcol(iid, 'exams'), where('semesterId', '==', enrollment.semesterId))),

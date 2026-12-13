@@ -5,6 +5,7 @@ import { useLive } from '../lib/liveContext';
 import { Timestamp, getCountFromServer, getDoc, limit, orderBy, query, serverTimestamp, setDoc, where } from 'firebase/firestore';
 import { useCtx } from '../app/AuthProvider';
 import { tcol, tdoc, isAdminRole, ROLES } from '../lib/tenant';
+import { currentEnrollment } from '../lib/calc';
 import { list } from '../lib/data';
 import { stash } from '../lib/stash';
 import { Button, Modal, iconBtn, linkList } from './ui';
@@ -61,7 +62,7 @@ async function loadNotices({ iid, uid, role, profile, has }) {
     if (role === ROLES.STUDENT && has('exams')) {
       // publishedAt is cleared when results are unpublished, so only live results count.
       // Only the student's own semester counts, not every exam in the college.
-      const [enrolled] = await list(query(tcol(iid, 'enrollments'), where('studentId', '==', profile.studentId), where('status', '==', 'ACTIVE'), limit(1)));
+      const enrolled = currentEnrollment(await list(query(tcol(iid, 'enrollments'), where('studentId', '==', profile.studentId), where('status', '==', 'ACTIVE'))));
       const results = enrolled ? await count(query(tcol(iid, 'exams'), where('semesterId', '==', enrolled.semesterId), where('publishedAt', '>', Timestamp.fromDate(since('resultsSeenAt'))))) : 0;
       if (results) items.push({ key: 'resultsSeenAt', to: '/exams', n: results, text: plural(results, 'new result published', 'new results published') });
     }

@@ -405,3 +405,13 @@ export const splitPromotion = (active, targetRows) => {
   const taken = new Set(targetRows.map((e) => e.studentId));
   return { move: active.filter((e) => !taken.has(e.studentId)), skipped: active.filter((e) => taken.has(e.studentId)) };
 };
+
+// Enrolling in a new semester leaves the old enrollment ACTIVE, so "current" is the one made last.
+export const currentEnrollment = (active) => [...active].sort((a, b) => (b.enrolledAt?.toMillis() ?? 0) - (a.enrolledAt?.toMillis() ?? 0))[0];
+
+// "Science · 2nd year · Section A"; parts the college has not filled in are left out.
+// shortcut: assumes two semesters a year, add a per-course setting if a college runs trimesters.
+export function classLine(department, semesterNumber, section) {
+  const year = Math.ceil(Number(semesterNumber) / 2);
+  return [department, year > 0 && `${year}${['st', 'nd', 'rd'][year - 1] ?? 'th'} year`, section].filter(Boolean).join(' · ');
+}

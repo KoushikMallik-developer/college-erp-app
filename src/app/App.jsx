@@ -2,6 +2,7 @@ import { Suspense, lazy, useState } from 'react';
 import { Link, NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { BookOpen, CalendarDays, ClipboardList, Wallet, ClipboardCheck, Clock, FileText, GraduationCap, History, LayoutDashboard, Library as LibraryIcon, LogOut, Megaphone, Menu, MessageSquare, Settings as SettingsIcon, ShieldCheck, UserRound, Users as UsersIcon } from 'lucide-react';
 import BrandMark from '../components/BrandMark';
+import StudentClass from '../components/StudentClass';
 import { useCtx } from './AuthProvider';
 import LiveProvider from './LiveProvider';
 import { Loading, Spinner, iconBtn, iconBtnBase } from '../components/ui';
@@ -122,7 +123,7 @@ function Shell() {
         </nav>
         <div className="flex items-center gap-2.5 border-t border-panel-line px-2.5 py-4 text-[11px] text-panel-muted">
           <span className={`${AVATAR} border-panel-line bg-panel-2 text-panel-strong`}>{initials}</span>
-          <div className="min-w-0 flex-1"><strong className="block truncate text-xs font-semibold text-panel-strong">{profile.displayName}</strong><span className="capitalize">{roleName}</span></div>
+          <div className="min-w-0 flex-1"><strong className="block truncate text-xs font-semibold text-panel-strong">{profile.displayName}</strong>{role === ROLES.STUDENT ? <StudentClass fallback={roleName} /> : <span className="capitalize">{roleName}</span>}</div>
           <button type="button" className={`${iconBtnBase} text-panel-text hover:bg-panel-hover hover:text-panel-strong`} onClick={logout} aria-label="Sign out" title="Sign out"><LogOut size={18} /></button>
         </div>
       </aside>

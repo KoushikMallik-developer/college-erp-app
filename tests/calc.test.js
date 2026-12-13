@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { splitPromotion, addDays, overdueDays, toCsv, csvEscape, leaveOverlaps, parseCsv, applyChanges, attendanceAdvice, validLink, taskState, feeBalance, feeDebtors, validAmount, docRows, cgpa, DEFAULT_SCALE, gpa, parseGradeScale, scaleOf, classAlerts, classNow, defaultPeriod, periodChoices, generateTimetable, nowIn, periodTimes, slotLocks, attendanceBySubject, attendanceEntries, attendanceStreak, checkExam, groupByCost, computeResult, enrollmentKey, percent, planAttendanceWrites, loginEmail, recordKey, roomKey, todayIn, validTimeZone } from '../src/lib/calc';
+import { splitPromotion, addDays, overdueDays, toCsv, csvEscape, leaveOverlaps, parseCsv, applyChanges, attendanceAdvice, validLink, taskState, feeBalance, feeDebtors, validAmount, docRows, cgpa, DEFAULT_SCALE, gpa, parseGradeScale, scaleOf, classAlerts, classNow, defaultPeriod, periodChoices, generateTimetable, nowIn, periodTimes, slotLocks, attendanceBySubject, attendanceEntries, attendanceStreak, checkExam, groupByCost, computeResult, classLine, currentEnrollment, enrollmentKey, percent, planAttendanceWrites, loginEmail, recordKey, roomKey, todayIn, validTimeZone } from '../src/lib/calc';
 
 describe('attendance', () => {
   it('excludes leave from the percentage', () => {
@@ -393,4 +393,19 @@ describe('assignment links and state', () => {
     expect(taskState('2026-11-05', '2026-11-06', false)).toBe('overdue');
     expect(taskState('2026-11-06', '2026-11-06', false)).toBe('open'); // due today still counts
   });
+});
+
+it('writes a student class line, leaving out what is missing', () => {
+  expect(classLine('Science', 1, 'Section A')).toBe('Science · 1st year · Section A');
+  expect(classLine('Science', 4, 'Section A')).toBe('Science · 2nd year · Section A');
+  expect(classLine('Science', '6', 'Section A')).toBe('Science · 3rd year · Section A'); // a number typed as text
+  expect(classLine(undefined, undefined, 'Section A')).toBe('Section A');
+  expect(classLine(undefined, 0, undefined)).toBe('');
+});
+
+it('takes the enrollment made last as the current one, whatever order they arrive in', () => {
+  const on = (id, ms) => ({ id, enrolledAt: ms && { toMillis: () => ms } });
+  expect(currentEnrollment([on('sem1', 100), on('sem3', 300), on('sem2', 200)]).id).toBe('sem3');
+  expect(currentEnrollment([on('undated'), on('sem1', 100)]).id).toBe('sem1');
+  expect(currentEnrollment([])).toBeUndefined();
 });

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { addDoc, deleteDoc, getDoc, query, serverTimestamp, setDoc, where } from 'firebase/firestore';
 import { useCtx } from '../../app/AuthProvider';
 import { ROLES, isAdminRole, tcol, tdoc } from '../../lib/tenant';
-import { taskState, validLink } from '../../lib/calc';
+import { currentEnrollment, taskState, validLink } from '../../lib/calc';
 import { byId, list } from '../../lib/data';
 import { Alert, Badge, Button, Input, Loading, Modal, PageHeader, Select, Table, Textarea, useAction, useAsync, useConfirm, useForm } from '../../components/ui';
 
@@ -27,7 +27,7 @@ function StudentTasks() {
   const { iid, profile, today } = useCtx();
   const [open, setOpen] = useState(null);
   const { data, loading, error, reload } = useAsync(async () => {
-    const [enrollment] = await list(query(tcol(iid, 'enrollments'), where('studentId', '==', profile.studentId), where('status', '==', 'ACTIVE')));
+    const enrollment = currentEnrollment(await list(query(tcol(iid, 'enrollments'), where('studentId', '==', profile.studentId), where('status', '==', 'ACTIVE'))));
     if (!enrollment) return { tasks: [], mine: {}, noClass: true };
     const [tasks, mine] = await Promise.all([
       list(query(tcol(iid, 'tasks'), where('sectionId', '==', enrollment.sectionId))),

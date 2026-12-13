@@ -3,7 +3,7 @@ import { deleteDoc, doc, query, serverTimestamp, setDoc, where, writeBatch } fro
 import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { ROLES, isAdminRole, tcol, tdoc } from '../../lib/tenant';
-import { generateTimetable, periodTimes, roomKey, slotLocks } from '../../lib/calc';
+import { currentEnrollment, generateTimetable, periodTimes, roomKey, slotLocks } from '../../lib/calc';
 import { byId, chunk, list } from '../../lib/data';
 import { Alert, Button, Input, Loading, Modal, PageHeader, Select, Table, toOptions, useAction, useAsync, useForm, checkCls } from '../../components/ui';
 
@@ -67,8 +67,7 @@ function MyTimetable({ by }) {
     if (by === 'faculty') {
       return { slots: await list(query(tcol(iid, 'timetableSlots'), where('facultyId', '==', profile.facultyId))) };
     }
-    const enrollments = await list(query(tcol(iid, 'enrollments'), where('studentId', '==', profile.studentId), where('status', '==', 'ACTIVE')));
-    const sectionId = enrollments[0]?.sectionId;
+    const sectionId = currentEnrollment(await list(query(tcol(iid, 'enrollments'), where('studentId', '==', profile.studentId), where('status', '==', 'ACTIVE'))))?.sectionId;
     return { slots: sectionId ? await list(query(tcol(iid, 'timetableSlots'), where('sectionId', '==', sectionId))) : [], noClass: !sectionId };
   }, [iid]);
   if (loading) return <Loading />;
