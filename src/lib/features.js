@@ -9,4 +9,4 @@ export const FEATURES = [
 
 // `off` is institutions/{iid}.off. Lower-cased because addresses are matched ignoring case: /Library is the library too.
 // The router also reads %xx codes (/librar%79), so they are turned back into letters first.
-export const featureOn = (off, feature) => !off?.includes(feature.replace(/%([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16))).toLowerCase());
+export const featureOn = (off, feature) => !off?.includes(feature?.replace(/%([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16))).toLowerCase());

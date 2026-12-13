@@ -8,3 +8,7 @@ it('hides a switched-off feature whatever the case of its address', () => {
   expect(featureOn(['library'], 'fees')).toBe(true);
   expect(featureOn(undefined, 'library')).toBe(true); // no list: everything is on
 });
+
+it('a list that belongs to no feature stays on when others are switched off', () => {
+  expect(featureOn(['library'], undefined)).toBe(true); // Settings asks this for the backup lists
+});
