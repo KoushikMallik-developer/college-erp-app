@@ -20,11 +20,11 @@ export default function Users() {
 }
 
 function UserList() {
-  const { iid, uid, role } = useCtx();
+  const { iid, uid, role, has } = useCtx();
   const [creating, setCreating] = useState(false);
   const { data, loading, error, reload } = useAsync(
     // Admin accounts only: the college's students and faculty are thousands of rows with nothing to do here.
-    async () => (await Promise.all(['SUPER_ADMIN', 'COLLEGE_ADMIN', 'LIBRARIAN'].map((r) =>
+    async () => (await Promise.all(['SUPER_ADMIN', 'COLLEGE_ADMIN', ...(has('library') ? ['LIBRARIAN'] : [])].map((r) =>
       list(query(collection(db, 'users'), where('institutionId', '==', iid), where('role', '==', r)))))).flat(),
     [iid],
   );

@@ -7,7 +7,7 @@ import { Alert, Badge, Button, Loading, Table, useAsync } from '../../components
 
 // Attendance by subject plus every published result, laid out to print on one or two pages.
 export default function ReportCard({ student }) {
-  const { iid, institution } = useCtx();
+  const { iid, institution, has } = useCtx();
   const { data, loading, error } = useAsync(async () => {
     const [docs, subjects, exams] = await Promise.all([
       list(query(tcol(iid, 'studentAttendance'), where('studentId', '==', student.id))),
@@ -33,12 +33,15 @@ export default function ReportCard({ student }) {
         <p className="muted">{institution?.name}</p>
         <h2>Report card: {student.name}</h2>
         <p className="muted">Enrollment {student.enrollmentNumber} · printed {new Date().toLocaleDateString()}</p>
+        {has('attendance') && <>
         <h3>Attendance · overall {overall === null ? '—' : `${overall}%`}</h3>
         <Table plain rows={data.attendance} empty="No attendance recorded yet." columns={[
           { key: 'subject', label: 'Subject' }, { key: 'present', label: 'Present' }, { key: 'absent', label: 'Absent' }, { key: 'leave', label: 'Leave' },
           { key: 'percent', label: '%', render: pct },
         ]} />
+        </>}
       </div>
+      {has('exams') && <>
       {data.results.length === 0 && <p className="muted">No results have been published for this student yet.</p>}
       {data.results.length > 1 && <p className="muted">CGPA <strong>{cgpa(data.results, scale)?.toFixed(2)}</strong> across {data.results.length} exams</p>}
       {data.results.map((r) => (
@@ -51,6 +54,7 @@ export default function ReportCard({ student }) {
           ]} />
         </div>
       ))}
+      </>}
     </>
   );
 }

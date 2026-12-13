@@ -47,14 +47,15 @@ function StatusButtons({ value, onChange }) {
 const PERIODS = [1, 2, 3, 4, 5, 6, 7, 8];
 
 function ClassRegister() {
-  const { iid, uid, profile, today, now } = useCtx();
+  const { iid, uid, profile, today, now, has } = useCtx();
   const [assignmentId, setAssignmentId] = useState('');
   const [date, setDate] = useState(today());
   const [picked, setPicked] = useState('');
   const assignments = useAsync(async () => {
     const [classes, slots] = await Promise.all([
       list(query(tcol(iid, 'teachingAssignments'), where('facultyId', '==', profile.facultyId), where('active', '==', true))),
-      list(query(tcol(iid, 'timetableSlots'), where('facultyId', '==', profile.facultyId))).catch(() => []), // no timetable access: plain 1-8
+      // Timetable switched off or not readable: plain periods 1-8.
+      has('timetable') ? list(query(tcol(iid, 'timetableSlots'), where('facultyId', '==', profile.facultyId))).catch(() => []) : [],
     ]);
     return { classes, slots };
   }, [iid]);

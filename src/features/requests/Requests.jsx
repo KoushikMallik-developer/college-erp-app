@@ -153,7 +153,7 @@ function Inbox() {
 }
 
 function Review({ r, onClose }) {
-  const { iid, uid } = useCtx();
+  const { iid, uid, has } = useCtx();
   const { values, bind } = useForm({ response: '' });
   const { busy, error, run } = useAction();
   const decide = (status) =>
@@ -173,7 +173,7 @@ function Review({ r, onClose }) {
       {pending ? (
         <>
           <Textarea label="Your answer (the student sees this)" maxLength={500} {...bind('response')} />
-          {r.kind === 'LEAVE' && <p className="muted">Approving does not change attendance. Mark those days as Leave in the register. A rejection needs a reason.</p>}
+          {r.kind === 'LEAVE' && <p className="muted">{has('attendance') && 'Approving does not change attendance. Mark those days as Leave in the register. '}A rejection needs a reason.</p>}
           <div className="modal-actions">
             <Button onClick={() => onClose(false)}>Close</Button>
             {r.kind === 'LEAVE' ? (
