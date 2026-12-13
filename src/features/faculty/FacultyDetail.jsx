@@ -11,7 +11,7 @@ import { Alert, Badge, Button, Facts, Input, Loading, Modal, PageHeader, Table, 
 
 export default function FacultyDetail() {
   const { id } = useParams();
-  const { iid } = useCtx();
+  const { iid, has } = useCtx();
   const [tab, setTab] = useState('profile');
   const { data: f, loading, error, reload } = useAsync(async () => {
     const snap = await getDoc(tdoc(iid, 'faculty', id));
@@ -28,7 +28,7 @@ export default function FacultyDetail() {
         <Link to="/faculty">Back to faculty</Link>
       </PageHeader>
       <Tabs value={tab} onChange={setTab}
-        tabs={[{ value: 'profile', label: 'Profile' }, { value: 'classes', label: 'Classes' }, { value: 'documents', label: 'Documents' }]} />
+        tabs={[{ value: 'profile', label: 'Profile' }, { value: 'classes', label: 'Classes' }, ...(has('documents') ? [{ value: 'documents', label: 'Documents' }] : [])]} />
       {tab === 'profile' && <Profile f={f} reload={reload} />}
       {tab === 'classes' && <Classes f={f} />}
       {tab === 'documents' && <FilePanel collection="faculty" ownerId={f.id} canUpload />}

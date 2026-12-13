@@ -8,7 +8,7 @@ import FilePanel from '../../components/FilePanel';
 import { Alert, Button, Input, Modal, PageHeader, useAction, useForm } from '../../components/ui';
 
 export default function Profile() {
-  const { profile, role } = useCtx();
+  const { profile, role, has } = useCtx();
   const { busy, error, done, run } = useAction();
   const [changing, setChanging] = useState(false);
   const ownerId = role === ROLES.FACULTY ? profile.facultyId : profile.studentId;
@@ -25,7 +25,7 @@ export default function Profile() {
         </Button>{' '}
         <Button onClick={() => setChanging(true)}>Change password</Button>
       </div>
-      {role !== ROLES.LIBRARIAN && role !== ROLES.PARENT && <div className="card">
+      {has('documents') && role !== ROLES.LIBRARIAN && role !== ROLES.PARENT && <div className="card">
         <h2>My documents</h2>
         {role === ROLES.FACULTY
           ? <FilePanel collection={collection} ownerId={ownerId} canUpload />

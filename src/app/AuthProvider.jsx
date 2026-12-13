@@ -3,6 +3,7 @@ import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
 import { auth, db } from '../lib/firebase';
 import { nowIn, todayIn } from '../lib/calc';
+import { featureOn } from '../lib/features';
 
 const Ctx = createContext(null);
 export const useCtx = () => useContext(Ctx);
@@ -33,6 +34,9 @@ export function AuthProvider({ children }) {
               return reject('This college is suspended or unavailable. Contact the platform owner.');
             }
           }
+          // Logins that exist only for one feature are refused while it is off.
+          const needs = { PARENT: 'parents', LIBRARIAN: 'library' }[profile.role];
+          if (needs && !featureOn(institution.off, needs)) return reject('This kind of access is switched off for your college.');
           setState({ loading: false, user, profile, institution, error: '' });
         } catch {
           reject('Could not load your account.');
@@ -49,6 +53,7 @@ export function AuthProvider({ children }) {
       uid: user?.uid,
       role: profile?.role,
       iid: profile?.institutionId,
+      has: (feature) => featureOn(institution?.off, feature),
       today: () => todayIn(tz),
       now: () => nowIn(tz),
       logout: () => signOut(auth),

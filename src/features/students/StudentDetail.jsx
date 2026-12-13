@@ -12,7 +12,7 @@ import { Alert, Badge, Button, Facts, Input, Loading, Modal, PageHeader, Select,
 
 export default function StudentDetail() {
   const { id } = useParams();
-  const { iid } = useCtx();
+  const { iid, has } = useCtx();
   const [tab, setTab] = useState('profile');
   const { data: s, loading, error, reload } = useAsync(async () => {
     const snap = await getDoc(tdoc(iid, 'students', id));
@@ -30,7 +30,10 @@ export default function StudentDetail() {
       </PageHeader>
       <Tabs
         value={tab} onChange={setTab}
-        tabs={[{ value: 'profile', label: 'Profile' }, { value: 'enrollments', label: 'Enrollments' }, { value: 'report', label: 'Report card' }, { value: 'parent', label: 'Parent login' }, { value: 'documents', label: 'Documents' }]}
+        tabs={[{ value: 'profile', label: 'Profile' }, { value: 'enrollments', label: 'Enrollments' },
+          ...(has('attendance') || has('exams') ? [{ value: 'report', label: 'Report card' }] : []),
+          ...(has('parents') ? [{ value: 'parent', label: 'Parent login' }] : []),
+          ...(has('documents') ? [{ value: 'documents', label: 'Documents' }] : [])]}
       />
       {tab === 'profile' && <Profile s={s} reload={reload} />}
       {tab === 'enrollments' && <Enrollments s={s} />}

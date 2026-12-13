@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
 import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';
 import { Bytes, collection, deleteDoc, doc, getDoc, getDocs, orderBy, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
+import { DATASETS } from '../../src/lib/backup';
 
 let env;
 const P = (iid, ...rest) => ['institutions', iid, ...rest];
@@ -94,10 +95,25 @@ describe('tenant isolation', () => {
   });
 });
 
+describe('backup', () => {
+  it('a college admin can read every collection in the CSV backup', async () => {
+    for (const [name] of DATASETS) await assertSucceeds(getDocs(collection(as('ca1'), ...P('c1', name))));
+  });
+});
+
 describe('platform admin', () => {
   it('cannot read college data', async () => {
     await assertFails(getDoc(doc(as('plat'), ...P('c1', 'students', 's1'))));
     await assertFails(getDocs(collection(as('plat'), ...P('c1', 'studentMarks'))));
+  });
+
+  it('switches features off for a college, and the college cannot switch them back on', async () => {
+    const db = as('plat');
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'platformAuditLogs', 'feat'), { actorUid: 'plat', timestamp: now() });
+    batch.update(doc(db, ...P('c1')), { off: ['library'], updatedAt: now(), auditId: 'feat' });
+    await assertSucceeds(batch.commit());
+    await assertFails(updateDoc(doc(as('sa1'), ...P('c1')), { off: [] }));
   });
 
   it('lists colleges ordered by name', async () => {

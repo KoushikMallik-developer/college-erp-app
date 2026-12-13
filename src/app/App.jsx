@@ -43,7 +43,7 @@ function navFor(role) {
       ...common,
       ['/students', 'Students'], ['/faculty', 'Faculty'], ['/academics', 'Academics'],
       ['/timetable', 'Timetable'], ['/attendance', 'Attendance'], ['/exams', 'Exams'],
-      ['/assignments', 'Assignments'], ['/materials', 'Class materials'], ['/fees', 'Fees'], ['/library', 'Library'], ['/calendar', 'Calendar'], ['/requests', 'Requests'], ['/announcements', 'Announcements'], ['/users', 'Users & audit'],
+      ['/assignments', 'Assignments'], ['/materials', 'Class materials'], ['/fees', 'Fees'], ['/library', 'Library'], ['/calendar', 'Calendar'], ['/requests', 'Leave requests'], ['/announcements', 'Announcements'], ['/users', 'Users & audit'],
       ...(role === ROLES.SUPER_ADMIN ? [['/settings', 'College settings']] : []),
     ];
   }
@@ -82,7 +82,7 @@ const SIDE_LINK = 'my-0.5 flex items-center gap-[11px] rounded-[7px] px-3 py-2.5
 const TAB_LINK = 'grid min-h-14 min-w-0 flex-1 cursor-pointer content-center place-items-center gap-0.5 border-0 bg-transparent text-[11px] font-medium no-underline';
 
 function Shell() {
-  const { role, profile, institution, logout } = useCtx();
+  const { role, profile, institution, logout, has } = useCtx();
   const [open, setOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(() => { try { return localStorage.getItem('sidebar') === 'collapsed'; } catch { return false; } });
   // Phone: the menu slides in over the page. Desktop: it hides and shows the sidebar, and the choice is remembered.
@@ -95,15 +95,15 @@ function Shell() {
   const { pathname } = useLocation();
   const admin = isAdminRole(role);
   const platform = role === ROLES.PLATFORM_ADMIN;
-  const nav = navFor(role);
+  const nav = navFor(role).filter(([to]) => has(to.slice(1)));
   const tabs = Object.keys(TABS).filter((to) => nav.some(([p]) => p === to)).slice(0, 4);
   const current = nav.find(([to]) => pathname === to || pathname.startsWith(`${to}/`))?.[1];
   const initials = profile.displayName.split(' ').map((w) => w[0]).slice(0, 2).join('').toUpperCase();
   const roleName = role.replace('_', ' ').toLowerCase();
   return (
     <div className="min-h-dvh">
-      <aside className={`fixed inset-y-0 left-0 z-(--z-drawer) flex w-[248px] flex-col bg-panel px-4 pt-7 text-panel-text print:hidden ${collapsed ? 'desk:invisible desk:-translate-x-full' : ''} ${open ? '' : 'phone:-translate-x-full'} motion-safe:phone:transition-transform motion-safe:phone:duration-200`}>
-        <div className="flex items-center gap-[11px] px-3 text-[19px] leading-[1.15] font-bold tracking-[-.6px] text-white"><BrandMark size={36} /><span>Techomato Colleges</span></div>
+      <aside className={`fixed inset-y-0 left-0 z-(--z-drawer) sidebar flex w-[248px] flex-col border-r border-panel-line bg-panel px-4 pt-7 text-panel-text print:hidden ${collapsed ? 'desk:invisible desk:-translate-x-full' : ''} ${open ? '' : 'phone:-translate-x-full'} motion-safe:phone:transition-transform motion-safe:phone:duration-200`}>
+        <div className="flex items-center gap-[11px] px-3 text-[19px] leading-[1.15] font-bold tracking-[-.6px] text-panel-strong"><BrandMark size={36} /><span>Techomato Colleges</span></div>
         <div className="mt-6 mb-1 flex items-center gap-2.5 rounded-[9px] border border-panel-line bg-panel-2 px-2.5 py-3">
           <span className="grid size-8 flex-none place-items-center rounded-[7px] border border-panel-edge font-bold text-panel-strong">{(institution?.name ?? 'T')[0]}</span>
           <div><strong className="block text-xs font-semibold text-panel-strong [overflow-wrap:anywhere]">{institution?.name ?? 'Platform'}</strong><small className="mt-0.5 block text-xs text-panel-muted capitalize">{roleName}</small></div>
@@ -115,7 +115,7 @@ function Shell() {
             return (
               <div key={to}>
                 {group && group !== prev && <div className="mx-3 mt-[22px] mb-2 text-[11px] font-bold tracking-[1.5px] text-panel-muted">{group}</div>}
-                <NavLink to={to} onClick={() => setOpen(false)} className={({ isActive }) => `${SIDE_LINK} ${isActive ? 'bg-brand text-white shadow-[0_3px_12px_var(--shade)]' : 'text-panel-text hover:bg-panel-hover hover:text-white'}`}><NavIcon size={18} /><span>{label}</span></NavLink>
+                <NavLink to={to} onClick={() => setOpen(false)} className={({ isActive }) => `${SIDE_LINK} ${isActive ? 'bg-brand text-white shadow-[0_3px_12px_var(--shade)]' : 'text-panel-text hover:bg-panel-hover hover:text-panel-strong'}`}><NavIcon size={18} /><span>{label}</span></NavLink>
               </div>
             );
           })}
@@ -123,7 +123,7 @@ function Shell() {
         <div className="flex items-center gap-2.5 border-t border-panel-line px-2.5 py-4 text-[11px] text-panel-muted">
           <span className={`${AVATAR} border-panel-line bg-panel-2 text-panel-strong`}>{initials}</span>
           <div className="min-w-0 flex-1"><strong className="block truncate text-xs font-semibold text-panel-strong">{profile.displayName}</strong><span className="capitalize">{roleName}</span></div>
-          <button type="button" className={`${iconBtnBase} text-panel-text hover:bg-panel-hover hover:text-white`} onClick={logout} aria-label="Sign out" title="Sign out"><LogOut size={18} /></button>
+          <button type="button" className={`${iconBtnBase} text-panel-text hover:bg-panel-hover hover:text-panel-strong`} onClick={logout} aria-label="Sign out" title="Sign out"><LogOut size={18} /></button>
         </div>
       </aside>
       <nav className="fixed inset-x-0 bottom-0 z-(--z-tabbar) hidden border-t border-line bg-card pb-[env(safe-area-inset-bottom)] phone:flex print:hidden" aria-label="Quick links">
@@ -139,9 +139,9 @@ function Shell() {
         <button type="button" className={iconBtn} onClick={toggleMenu} aria-label="Toggle navigation" aria-expanded={open || !collapsed}><Menu size={22} /></button>
         <div className="flex gap-3 text-xs whitespace-nowrap text-muted phone:hidden">Workspace <span className="opacity-45">/</span><strong className="font-semibold text-ink">{current ?? 'Dashboard'}</strong></div>
         <div className="flex items-center gap-2 phone:flex-1 phone:justify-end">
-          <SearchPalette pages={nav} />
+          {has('search') && <SearchPalette pages={nav} />}
           <ThemeToggle />
-          {!platform && <Bell />}
+          {!platform && has('notifications') && <Bell />}
           {!admin && !platform && <Link className="ml-2 flex items-center gap-2.5 border-l border-line pl-4 text-ink no-underline" to="/profile"><span className={`${AVATAR} border-brand/20 bg-brand-soft text-brand-deep`}>{initials}</span><span className="phone:hidden"><strong className="block text-xs font-semibold whitespace-nowrap">{profile.displayName}</strong><small className="block text-xs text-muted capitalize">{roleName}</small></span></Link>}
         </div>
       </header>
@@ -150,7 +150,8 @@ function Shell() {
         <OfflineBanner />
         <ErrorBoundary key={pathname} onSignOut={logout}>
         <Suspense fallback={<Loading />}>
-        <Routes>
+        {/* A switched-off feature has no page: its address goes to the dashboard, like one that never existed. */}
+        {!has(pathname.split('/')[1]) ? <Navigate to="/dashboard" replace /> : <Routes>
           {role === ROLES.PLATFORM_ADMIN ? (
             <>
               <Route path="/dashboard" element={<Colleges />} />
@@ -180,7 +181,7 @@ function Shell() {
             </>
           )}
           <Route path="*" element={<Navigate to="/dashboard" replace />} />
-        </Routes>
+        </Routes>}
         </Suspense>
         </ErrorBoundary>
       </main>
