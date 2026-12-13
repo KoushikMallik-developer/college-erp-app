@@ -1,5 +1,5 @@
 // Keeps the app shell available offline. Data always comes from Firebase (a different origin, never cached here).
-const CACHE = 'colleges-shell-v1';
+const CACHE = 'colleges-shell-v2'; // v2 drops copies where the app page was saved under a script's name
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.add('/index.html')).then(() => self.skipWaiting()));
@@ -33,7 +33,8 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.startsWith('/assets/')) {
     event.respondWith(
       caches.match(request).then((hit) => hit || fetch(request).then((res) => {
-        if (res.ok) {
+        // A host that answers a missing file with the app page must not get it saved as that file.
+        if (res.ok && !res.headers.get('content-type')?.includes('text/html')) {
           const copy = res.clone();
           // Files of old deploys are never asked for again, so keep only the newest 60.
           caches.open(CACHE).then(async (c) => {

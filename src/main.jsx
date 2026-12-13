@@ -10,6 +10,16 @@ import { watchErrors } from './lib/report';
 
 watchErrors();
 
+// A tab left open over a deploy asks for page files that no longer exist. Reloading gets the new ones; the time stamp
+// stops a reload loop when the file is missing for some other reason.
+window.addEventListener('vite:preloadError', () => {
+  try {
+    if (!navigator.onLine || Date.now() - sessionStorage.getItem('reloadedAt') < 60000) return;
+    sessionStorage.setItem('reloadedAt', Date.now());
+    window.location.reload();
+  } catch { /* storage blocked: the error screen offers a reload */ }
+});
+
 createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <BrowserRouter>

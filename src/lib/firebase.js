@@ -1,5 +1,5 @@
-import { initializeApp, getApps } from 'firebase/app';
-import { getAuth, connectAuthEmulator } from 'firebase/auth';
+import { initializeApp } from 'firebase/app';
+import { initializeAuth, indexedDBLocalPersistence, browserLocalPersistence, browserSessionPersistence, connectAuthEmulator } from 'firebase/auth';
 import { getFirestore, connectFirestoreEmulator } from 'firebase/firestore';
 import { initializeAppCheck, ReCaptchaV3Provider } from 'firebase/app-check';
 
@@ -12,8 +12,12 @@ const config = {
 };
 const useEmulator = env.VITE_USE_EMULATOR === 'true';
 
+// Not getAuth(): that also sets up popup and redirect sign-in, which loads a script from apis.google.com (blocked by our
+// content security policy). Sign-in here is email and password only.
+const newAuth = (a) => initializeAuth(a, { persistence: [indexedDBLocalPersistence, browserLocalPersistence, browserSessionPersistence] });
+
 export const app = initializeApp(config);
-export const auth = getAuth(app);
+export const auth = newAuth(app);
 export const db = getFirestore(app);
 
 // App Check: the SDK attaches its token to Firestore calls. Skipped when no site key is set.
@@ -26,16 +30,13 @@ if (useEmulator) {
   connectFirestoreEmulator(db, '127.0.0.1', 8080);
 }
 
-let secondaryReady = false;
+let secondary = null;
 
 // A second app instance lets an admin create an Auth user without being signed out.
 export function secondaryAuth() {
-  const name = 'secondary';
-  const secondary = getApps().find((a) => a.name === name) ?? initializeApp(config, name);
-  const secAuth = getAuth(secondary);
-  if (useEmulator && !secondaryReady) {
-    connectAuthEmulator(secAuth, 'http://127.0.0.1:9099', { disableWarnings: true });
+  if (!secondary) {
+    secondary = newAuth(initializeApp(config, 'secondary'));
+    if (useEmulator) connectAuthEmulator(secondary, 'http://127.0.0.1:9099', { disableWarnings: true });
   }
-  secondaryReady = true;
-  return secAuth;
+  return secondary;
 }
