@@ -82,7 +82,7 @@ const SIDE_LINK = 'my-0.5 flex items-center gap-[11px] rounded-[7px] px-3 py-2.5
 const TAB_LINK = 'grid min-h-14 min-w-0 flex-1 cursor-pointer content-center place-items-center gap-0.5 border-0 bg-transparent text-[11px] font-medium no-underline';
 
 function Shell() {
-  const { role, profile, institution, logout } = useCtx();
+  const { role, profile, institution, logout, has } = useCtx();
   const [open, setOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(() => { try { return localStorage.getItem('sidebar') === 'collapsed'; } catch { return false; } });
   // Phone: the menu slides in over the page. Desktop: it hides and shows the sidebar, and the choice is remembered.
@@ -95,7 +95,7 @@ function Shell() {
   const { pathname } = useLocation();
   const admin = isAdminRole(role);
   const platform = role === ROLES.PLATFORM_ADMIN;
-  const nav = navFor(role);
+  const nav = navFor(role).filter(([to]) => has(to.slice(1)));
   const tabs = Object.keys(TABS).filter((to) => nav.some(([p]) => p === to)).slice(0, 4);
   const current = nav.find(([to]) => pathname === to || pathname.startsWith(`${to}/`))?.[1];
   const initials = profile.displayName.split(' ').map((w) => w[0]).slice(0, 2).join('').toUpperCase();
@@ -139,9 +139,9 @@ function Shell() {
         <button type="button" className={iconBtn} onClick={toggleMenu} aria-label="Toggle navigation" aria-expanded={open || !collapsed}><Menu size={22} /></button>
         <div className="flex gap-3 text-xs whitespace-nowrap text-muted phone:hidden">Workspace <span className="opacity-45">/</span><strong className="font-semibold text-ink">{current ?? 'Dashboard'}</strong></div>
         <div className="flex items-center gap-2 phone:flex-1 phone:justify-end">
-          <SearchPalette pages={nav} />
+          {has('search') && <SearchPalette pages={nav} />}
           <ThemeToggle />
-          {!platform && <Bell />}
+          {!platform && has('notifications') && <Bell />}
           {!admin && !platform && <Link className="ml-2 flex items-center gap-2.5 border-l border-line pl-4 text-ink no-underline" to="/profile"><span className={`${AVATAR} border-brand/20 bg-brand-soft text-brand-deep`}>{initials}</span><span className="phone:hidden"><strong className="block text-xs font-semibold whitespace-nowrap">{profile.displayName}</strong><small className="block text-xs text-muted capitalize">{roleName}</small></span></Link>}
         </div>
       </header>
@@ -150,7 +150,8 @@ function Shell() {
         <OfflineBanner />
         <ErrorBoundary key={pathname} onSignOut={logout}>
         <Suspense fallback={<Loading />}>
-        <Routes>
+        {/* A switched-off feature has no page: its address goes to the dashboard, like one that never existed. */}
+        {!has(pathname.split('/')[1]) ? <Navigate to="/dashboard" replace /> : <Routes>
           {role === ROLES.PLATFORM_ADMIN ? (
             <>
               <Route path="/dashboard" element={<Colleges />} />
@@ -180,7 +181,7 @@ function Shell() {
             </>
           )}
           <Route path="*" element={<Navigate to="/dashboard" replace />} />
-        </Routes>
+        </Routes>}
         </Suspense>
         </ErrorBoundary>
       </main>

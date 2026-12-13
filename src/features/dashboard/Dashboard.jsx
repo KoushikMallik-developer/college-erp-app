@@ -18,34 +18,34 @@ const dayBefore = (date, n) => new Date(Date.parse(`${date}T00:00:00Z`) - n * 86
 
 // Attendance for the last 7 days (one aggregate read per day, not one read per register) and what needs an admin's decision.
 function AdminOverview() {
-  const { iid, today } = useCtx();
+  const { iid, today, has } = useCtx();
   const { data, loading, error } = useAsync(async () => {
     const days = Array.from({ length: 7 }, (_, i) => dayBefore(today(), 6 - i));
     const [bars, leave, grievance, drafts] = await Promise.all([
-      Promise.all(days.map(async (date) => {
+      Promise.all((has('attendance') ? days : []).map(async (date) => {
         const t = (await getAggregateFromServer(query(tcol(iid, 'classSessions'), where('date', '==', date)), { present: sum('presentCount'), absent: sum('absentCount') })).data();
         return { date, pct: percent(t.present, t.absent) };
       })),
-      count(query(tcol(iid, 'requests'), where('status', '==', 'PENDING'), where('kind', '==', 'LEAVE'))),
-      count(query(tcol(iid, 'requests'), where('status', '==', 'PENDING'), where('kind', '==', 'GRIEVANCE'))),
-      count(query(tcol(iid, 'exams'), where('status', '==', 'DRAFT'))),
+      has('requests') ? count(query(tcol(iid, 'requests'), where('status', '==', 'PENDING'), where('kind', '==', 'LEAVE'))) : 0,
+      has('requests') ? count(query(tcol(iid, 'requests'), where('status', '==', 'PENDING'), where('kind', '==', 'GRIEVANCE'))) : 0,
+      has('exams') ? count(query(tcol(iid, 'exams'), where('status', '==', 'DRAFT'))) : 0,
     ]);
-    return { bars, queue: [['/requests', 'Leave requests to decide', leave], ['/requests', 'Grievances to resolve', grievance], ['/exams', 'Exams not yet published', drafts]] };
+    return { bars, queue: [['/requests', 'Leave requests to decide', leave], ['/requests', 'Grievances to resolve', grievance], ['/exams', 'Exams not yet published', drafts]].filter(([to]) => has(to.slice(1))) };
   }, [iid]);
   if (loading) return <Loading />;
   if (error) return <Alert kind="error">{error.message}</Alert>;
   const week = data.bars.filter((b) => b.pct !== null);
   return (
     <div className="mb-[18px] grid grid-cols-[repeat(auto-fit,minmax(300px,1fr))] gap-4 [&>.card]:mb-0">
-      <div className="card">
+      {has('attendance') && <div className="card">
         <h2>Attendance overview</h2>
         <p className="muted">Share of students present, last 7 days{week.length ? ` · average ${Math.round(week.reduce((n, b) => n + b.pct, 0) / week.length)}%` : ''}</p>
         <Bars
           ariaLabel={data.bars.map((b) => `${b.date}: ${b.pct === null ? 'no registers' : `${b.pct} percent`}`).join(', ')}
           items={data.bars.map((b) => ({ key: b.date, pct: b.pct, now: b.date === today(), label: new Date(`${b.date}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short' }), title: `${b.date}: ${b.pct === null ? 'no registers' : `${b.pct}%`}` }))}
         />
-      </div>
-      <div className="card">
+      </div>}
+      {data.queue.length > 0 && <div className="card">
         <h2>Review queue</h2>
         <p className="muted">What is waiting for you</p>
         <ul className="mx-0 mt-3.5 mb-0 list-none p-0 [&_a]:flex [&_a]:items-center [&_a]:justify-between [&_a]:gap-3 [&_a]:py-3.5 [&_a]:text-[13.5px] [&_a]:font-medium [&_a]:text-ink [&_a]:no-underline [&_a:hover_span]:text-brand-deep [&_li+li]:border-t [&_li+li]:border-line">
@@ -53,20 +53,20 @@ function AdminOverview() {
             <li key={label}><Link to={to}><span>{label}</span><Badge kind={n ? 'warn' : 'ok'}>{n}</Badge></Link></li>
           ))}
         </ul>
-      </div>
+      </div>}
     </div>
   );
 }
 
 function AdminStats() {
-  const { iid } = useCtx();
+  const { iid, has } = useCtx();
   const { data, loading, error } = useAsync(async () => {
     const [students, faculty, departments, courses, pending] = await Promise.all([
       count(query(tcol(iid, 'students'), where('status', '==', 'ACTIVE'))),
       count(query(tcol(iid, 'faculty'), where('status', '==', 'ACTIVE'))),
       count(tcol(iid, 'departments')),
       count(tcol(iid, 'courses')),
-      count(query(tcol(iid, 'requests'), where('status', '==', 'PENDING'))),
+      has('requests') ? count(query(tcol(iid, 'requests'), where('status', '==', 'PENDING'))) : 0,
     ]);
     return { students, faculty, departments, courses, pending };
   }, [iid]);
@@ -82,9 +82,9 @@ function AdminStats() {
         {tiles.map(([label, n]) => (
           <div className="card" key={label}><div className="text-4xl leading-[1.1] font-semibold tracking-[-1px] tabular-nums">{n}</div><div className="mt-2 text-xs font-medium text-muted">{label}</div></div>
         ))}
-        <Link to="/requests" className="card text-ink no-underline hover:border-brand hover:bg-hover">
+        {has('requests') && <Link to="/requests" className="card text-ink no-underline hover:border-brand hover:bg-hover">
           <div className="text-4xl leading-[1.1] font-semibold tracking-[-1px] tabular-nums">{data.pending}</div><div className="mt-2 text-xs font-medium text-muted">Student requests waiting</div>
-        </Link>
+        </Link>}
       </div>
       <AdminOverview />
     </>
@@ -99,11 +99,11 @@ const BADGES = [
 ];
 // A parent's page: their child's attendance and what is on today, read-only.
 function ParentHome() {
-  const { iid, profile } = useCtx();
+  const { iid, profile, has } = useCtx();
   const { data, loading, error } = useAsync(async () => {
     const [student, docs] = await Promise.all([
       getDoc(doc(db, 'institutions', iid, 'students', profile.studentId)),
-      list(query(tcol(iid, 'studentAttendance'), where('studentId', '==', profile.studentId))),
+      has('attendance') ? list(query(tcol(iid, 'studentAttendance'), where('studentId', '==', profile.studentId))) : [],
     ]);
     const t = Object.values(attendanceBySubject(docs));
     const present = t.reduce((n, x) => n + x.present, 0), absent = t.reduce((n, x) => n + x.absent, 0);
@@ -118,9 +118,9 @@ function ParentHome() {
         <h1 className="mb-1.5 text-[clamp(22px,3vw,30px)]">{greeting()}, {profile.displayName.split(' ')[0]}</h1>
         <p className="muted mt-0">You are viewing {data.name}'s records.</p>
         {a && <p className={a.ok ? 'text-ok' : 'text-bad'}>{a.ok ? 'Attendance is on track.' : `Attendance is under ${MIN_ATTENDANCE}%. ${data.name} needs to attend the next ${a.need} ${a.need === 1 ? 'class' : 'classes'} in a row.`}</p>}
-        {!a && <p className="muted">No attendance has been recorded yet.</p>}
+        {!a && has('attendance') && <p className="muted">No attendance has been recorded yet.</p>}
       </div>
-      <Ring value={data.overall} label="Overall attendance" />
+      {has('attendance') && <Ring value={data.overall} label="Overall attendance" />}
     </section>
   );
 }
@@ -133,10 +133,10 @@ const TILES = [
 ];
 
 function StudentHome() {
-  const { iid, profile, today } = useCtx();
+  const { iid, profile, today, has } = useCtx();
   const { data, loading, error } = useAsync(async () => {
     const [docs, subjects] = await Promise.all([
-      list(query(tcol(iid, 'studentAttendance'), where('studentId', '==', profile.studentId))),
+      has('attendance') ? list(query(tcol(iid, 'studentAttendance'), where('studentId', '==', profile.studentId))) : [],
       list(tcol(iid, 'subjects')),
     ]);
     const names = Object.fromEntries(subjects.map((s) => [s.id, s.name]));
@@ -165,14 +165,14 @@ function StudentHome() {
         <Mascot size={96} mood={low ? 'worried' : 'happy'} />
         <div className="min-w-[230px] flex-1 [&_h1]:mb-1.5 [&_h1]:text-[clamp(24px,3.4vw,34px)] [&_p]:my-1 [&_p]:text-muted">
           <h1>{greeting()}, {profile.displayName.split(' ')[0]}!</h1>
-          <p>{message}</p>
+          {has('attendance') && <p>{message}</p>}
           {data.streak > 1 && <p className="inline-block rounded-[6px] border border-warn bg-warn-soft px-3 py-0.5 text-xs font-semibold text-warn!">{data.streak} days present in a row</p>}
         </div>
-        <Ring value={data.overall} label="Overall attendance" />
+        {has('attendance') && <Ring value={data.overall} label="Overall attendance" />}
       </section>
       <ClassNow />
       <div className="mb-[18px] grid grid-cols-[repeat(auto-fit,minmax(160px,1fr))] gap-4">
-        {TILES.map(([to, label, Glyph]) => (
+        {TILES.filter(([to]) => has(to.slice(1))).map(([to, label, Glyph]) => (
           <Link to={to} className="card m-0 flex min-h-28 flex-col justify-between gap-[18px] p-[18px] text-[13px] font-semibold text-ink no-underline motion-safe:transition hover:border-brand hover:bg-brand-soft [&>svg]:text-muted hover:[&>svg]:text-brand" key={to}><Glyph size={28} /><span>{label}</span></Link>
         ))}
       </div>
@@ -190,7 +190,7 @@ function StudentHome() {
           </div>
         </div>
       )}
-      <div className="card">
+      {has('attendance') && <div className="card">
         <h2>Your badges</h2>
         <ul className="m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3.5 p-0">
           {BADGES.map(([name, how, earned]) => (
@@ -201,7 +201,7 @@ function StudentHome() {
             </li>
           ))}
         </ul>
-      </div>
+      </div>}
     </>
   );
 }
@@ -210,7 +210,7 @@ const ROW = 'flex items-center justify-between gap-3 border-t border-line py-2.5
 
 // The teacher's own page: the classes they own, their own attendance this month, their leave, and how their registers are going.
 function FacultySummary() {
-  const { iid, profile, today } = useCtx();
+  const { iid, profile, today, has } = useCtx();
   const { data, loading, error } = useAsync(async () => {
     const from = dayBefore(today(), 6);
     const month = `${today().slice(0, 7)}-01`;
@@ -221,10 +221,10 @@ function FacultySummary() {
       list(tcol(iid, 'departments')),
       list(tcol(iid, 'academicYears')),
       list(tcol(iid, 'semesters')),
-      list(query(tcol(iid, 'facultyAttendance'), where('facultyId', '==', profile.facultyId))).catch(() => []),
-      list(query(tcol(iid, 'requests'), where('facultyId', '==', profile.facultyId))).catch(() => []),
+      has('attendance') ? list(query(tcol(iid, 'facultyAttendance'), where('facultyId', '==', profile.facultyId))).catch(() => []) : [],
+      has('requests') ? list(query(tcol(iid, 'requests'), where('facultyId', '==', profile.facultyId))).catch(() => []) : [],
       // The chart is optional: if it cannot load (for example its index is still building) the rest still shows.
-      list(query(tcol(iid, 'classSessions'), where('facultyId', '==', profile.facultyId), where('date', '>=', from))).catch((e) => e),
+      has('attendance') ? list(query(tcol(iid, 'classSessions'), where('facultyId', '==', profile.facultyId), where('date', '>=', from))).catch((e) => e) : [],
     ]);
     const S = byId(sections), C = byId(courses), D = byId(departments), Y = byId(years), M = byId(semesters);
     const classes = assigned.map((a) => {
@@ -258,14 +258,17 @@ function FacultySummary() {
           </ul>
         )}
       </div>
-      <div className="card">
-        <h2>My attendance and leave</h2>
+      {(has('attendance') || has('requests')) && <div className="card">
+        <h2>{!has('requests') ? 'My attendance' : !has('attendance') ? 'My leave' : 'My attendance and leave'}</h2>
+        {has('attendance') && <>
         <p className="muted mt-0">{att.marked ? 'Marked by the office this month' : 'Nothing marked for you this month yet'}</p>
         <div className="mb-4 grid grid-cols-3 gap-3">
           {[['Present', att.present, 'text-ok'], ['Absent', att.absent, 'text-bad'], ['On leave', att.leave, 'text-warn']].map(([k, v, tone]) => (
             <div key={k}><div className={`text-[28px] leading-none font-semibold tabular-nums ${tone}`}>{v}</div><div className="mt-1 text-[11px] font-medium text-muted">{k}</div></div>
           ))}
         </div>
+        </>}
+        {has('requests') && <>
         <h3 className="mb-0 text-[13px]">Leave</h3>
         {data.leaves.length === 0 ? <p className="muted mt-1">No leave waiting or coming up.</p> : (
           <ul className="m-0 list-none p-0">
@@ -278,15 +281,16 @@ function FacultySummary() {
           </ul>
         )}
         <p className="mt-3 mb-0"><Link to="/requests">Ask for leave</Link></p>
-      </div>
-      <div className="card">
+        </>}
+      </div>}
+      {has('attendance') && <div className="card">
         <h2>Attendance in your classes</h2>
         <p className="muted">Share of students present, last 7 days</p>
         {data.chartError ? <Alert kind="error">{data.chartError}</Alert> : <Bars
           ariaLabel={data.bars.map((b) => `${b.date}: ${b.pct === null ? 'no registers' : `${b.pct} percent`}`).join(', ')}
           items={data.bars.map((b) => ({ key: b.date, pct: b.pct, now: b.date === today(), label: new Date(`${b.date}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short' }), title: `${b.date}: ${b.registers} registers${b.pct === null ? '' : `, ${b.pct}% present`}` }))}
         />}
-      </div>
+      </div>}
     </div>
   );
 }
@@ -323,21 +327,21 @@ function ActivityFeed() {
 }
 
 export default function Dashboard() {
-  const { role, profile } = useCtx();
+  const { role, profile, has } = useCtx();
   return (
     <>
       {role === ROLES.STUDENT ? <StudentHome /> : role === ROLES.PARENT ? <><ParentHome /><ClassNow /></> : <PageHeader title={`Hello, ${profile.displayName}`} />}
       {isAdminRole(role) && <AdminStats />}
       {role === ROLES.FACULTY && <><ClassNow /><FacultySummary /></>}
       <div className="mb-[18px] grid grid-cols-[repeat(auto-fit,minmax(300px,1fr))] gap-4 [&>.card]:mb-0">
-        <div className="card">
+        {has('announcements') && <div className="card">
           <h2>Announcements</h2>
           <AnnouncementList limitTo={5} />
-        </div>
-        <div className="card">
+        </div>}
+        {has('calendar') && <div className="card">
           <h2>Coming up</h2>
           <UpcomingEvents />
-        </div>
+        </div>}
       </div>
       {isAdminRole(role) && (
         <div className="card">

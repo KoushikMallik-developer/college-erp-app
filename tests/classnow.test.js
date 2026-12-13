@@ -11,8 +11,9 @@ const slots = [
   { id: 'b', dayOfWeek: 1, startTime: '10:00', endTime: '10:45', subjectName: 'Physics', facultyName: 'Iyer', room: '102' },
   { id: 'c', dayOfWeek: 2, startTime: '09:00', endTime: '09:45', subjectName: 'Tuesday only' },
 ];
+const flags = vi.hoisted(() => ({ timetable: true }));
 vi.mock('../src/app/AuthProvider', () => ({
-  useCtx: () => ({ iid: 'i', uid: 'u', role: 'FACULTY', profile: { facultyId: 'f' }, now: () => ({ day: 1, minutes: 9 * 60 + 20 }), today: () => '2026-11-02' }),
+  useCtx: () => ({ iid: 'i', uid: 'u', role: 'FACULTY', profile: { facultyId: 'f' }, now: () => ({ day: 1, minutes: 9 * 60 + 20 }), today: () => '2026-11-02', has: () => flags.timetable }),
 }));
 vi.mock('firebase/firestore', () => ({ limit: () => 0, query: () => 0, where: () => 0 }));
 vi.mock('../src/lib/tenant', () => ({ ROLES: { FACULTY: 'FACULTY', STUDENT: 'STUDENT' }, tcol: () => 0 }));
@@ -31,5 +32,15 @@ it("shows today's classes only, marks the one running, and counts the finished o
   expect(el.textContent).not.toContain('Tuesday only');
   expect(el.textContent).toContain('0 of 2 done');
   expect(el.querySelectorAll('li[aria-current="true"]')).toHaveLength(1);
+  await act(() => root.unmount());
+});
+
+it('shows nothing when the college has the timetable switched off', async () => {
+  flags.timetable = false;
+  const { default: ClassNow } = await import('../src/features/dashboard/ClassNow.jsx');
+  const el = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(el);
+  await act(async () => root.render(h(ClassNow)));
+  expect(el.textContent).toBe('');
   await act(() => root.unmount());
 });

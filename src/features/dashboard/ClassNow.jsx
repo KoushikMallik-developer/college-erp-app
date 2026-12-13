@@ -58,6 +58,7 @@ function useSlots() {
   const [slots, setSlots] = useState(null);
   useEffect(() => {
     let live = true;
+    if (!ctx.has('timetable')) return undefined; // no slots: no card and no class alerts
     Promise.all([mySlots(ctx), todayChanges(ctx)])
       .then(([s, changes]) => live && setSlots(applyChanges(s, changes, ctx.role === ROLES.FACULTY ? ctx.profile.facultyId : null)),
         () => live && setSlots([])); // no timetable access or a failed read: simply nothing to show
@@ -74,7 +75,7 @@ const MESSAGE = {
 
 // Renders nothing. Pops a message when a class is about to start, has started, or has ended.
 export function ClassWatcher() {
-  const { today } = useCtx();
+  const { today, has } = useCtx();
   const toast = useToast();
   const slots = useSlots();
   const { day, minutes } = useClock();
@@ -95,7 +96,7 @@ export function ClassWatcher() {
       if (stash.get(key)) continue;
       stash.set(key, 1);
       toast(MESSAGE[kind](slot));
-      if (!rang && soundOn()) { chime(); rang = true; }
+      if (!rang && has('notifications') && soundOn()) { chime(); rang = true; } // the mute button lives in the bell
     }
   }, [slots, day, minutes]); // eslint-disable-line react-hooks/exhaustive-deps
   return null;

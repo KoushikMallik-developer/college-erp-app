@@ -36,29 +36,29 @@ export const soundOn = () => { try { return localStorage.getItem('bellSound') !=
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 // What is new since this user last looked. A few cheap reads on load and when the bell opens, never a listener.
-async function loadNotices({ iid, uid, role, profile }) {
+async function loadNotices({ iid, uid, role, profile, has }) {
   const seen = (await getDoc(tdoc(iid, 'readState', uid))).data() ?? {};
   // A first-time user sees the last week as new, not the whole history.
   const since = (key) => seen[key]?.toDate?.() ?? new Date(Date.now() - WEEK);
   const admin = isAdminRole(role);
   const items = [];
 
-  const recent = await list(query(tcol(iid, 'announcements'), where('status', '==', 'PUBLISHED'), orderBy('publishedAt', 'desc'), limit(3)));
+  const recent = has('announcements') ? await list(query(tcol(iid, 'announcements'), where('status', '==', 'PUBLISHED'), orderBy('publishedAt', 'desc'), limit(3))) : [];
   const fresh = recent.filter((a) => a.publishedAt?.toDate() > since('announcementsSeenAt')
     && (admin || !a.audienceRoles?.length || a.audienceRoles.includes(role)));
   if (fresh.length) items.push({ key: 'announcementsSeenAt', to: '/announcements', n: fresh.length, text: `${plural(fresh.length, 'new announcement', 'new announcements')}${fresh.length === 3 ? ' or more' : ''}` });
 
-  const events = await count(query(tcol(iid, 'calendarEvents'), where('createdAt', '>', Timestamp.fromDate(since('eventsSeenAt')))));
+  const events = has('calendar') ? await count(query(tcol(iid, 'calendarEvents'), where('createdAt', '>', Timestamp.fromDate(since('eventsSeenAt'))))) : 0;
   if (events) items.push({ key: 'eventsSeenAt', to: '/calendar', n: events, text: plural(events, 'new calendar event', 'new calendar events') });
 
-  if (admin) {
+  if (admin && has('requests')) {
     const pending = await count(query(tcol(iid, 'requests'), where('status', '==', 'PENDING')));
     if (pending) items.push({ to: '/requests', n: pending, text: plural(pending, 'request waiting for you', 'requests waiting for you') });
   } else if (role === ROLES.STUDENT || role === ROLES.FACULTY) {
     const mine = role === ROLES.STUDENT ? ['studentId', profile.studentId] : ['facultyId', profile.facultyId];
-    const decided = await count(query(tcol(iid, 'requests'), where(mine[0], '==', mine[1]), where('decidedAt', '>', Timestamp.fromDate(since('requestsSeenAt')))));
+    const decided = has('requests') ? await count(query(tcol(iid, 'requests'), where(mine[0], '==', mine[1]), where('decidedAt', '>', Timestamp.fromDate(since('requestsSeenAt'))))) : 0;
     if (decided) items.push({ key: 'requestsSeenAt', to: '/requests', n: decided, text: plural(decided, 'request answered', 'requests answered') });
-    if (role === ROLES.STUDENT) {
+    if (role === ROLES.STUDENT && has('exams')) {
       // publishedAt is cleared when results are unpublished, so only live results count.
       // Only the student's own semester counts, not every exam in the college.
       const [enrolled] = await list(query(tcol(iid, 'enrollments'), where('studentId', '==', profile.studentId), where('status', '==', 'ACTIVE'), limit(1)));
@@ -77,7 +77,7 @@ export default function Bell() {
   const [error, setError] = useState('');
 
   // Page loads reuse the last answer for 10 minutes (per tab); opening the bell always asks again.
-  const memo = `bell:${uid}`;
+  const memo = `bell:${uid}:${ctx.institution?.off ?? ''}`; // a changed feature list drops the cached answer
   const heard = useRef(null); // how many were waiting at the last look; null until the first look
   const refresh = useCallback(async (fresh = false) => {
     try {

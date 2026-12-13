@@ -5,6 +5,7 @@ import { useCtx } from '../../app/AuthProvider';
 import { platformAudit } from '../../lib/audit';
 import { validTimeZone } from '../../lib/calc';
 import { createAuthUser, sendSetPasswordEmail, slug } from '../../lib/data';
+import { FEATURES } from '../../lib/features';
 import { Alert, Badge, Button, Input, Modal, PageHeader, Table, useAction, useAsync, useConfirm, useForm } from '../../components/ui';
 
 const blank = { name: '', code: '', timezone: 'Asia/Kolkata', plan: '', adminName: '', adminEmail: '' };
@@ -16,6 +17,7 @@ export default function Colleges() {
     const snap = await getDocs(query(collection(db, 'institutions'), orderBy('name')));
     return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
   }, []);
+  const [editing, setEditing] = useState(null); // the college whose features are open
   const action = useAction();
   const confirm = useConfirm();
 
@@ -48,15 +50,54 @@ export default function Colleges() {
             { key: 'status', label: 'Status', render: (c) => <Badge kind={c.status === 'ACTIVE' ? 'ok' : 'bad'}>{c.status}</Badge> },
             { key: 'plan', label: 'Plan note' },
           ]}
-          actions={(c) =>
-            c.status === 'ACTIVE'
-              ? <Button small variant="danger" disabled={action.busy} onClick={() => confirm.ask({ title: `Suspend ${c.name}?`, body: 'All its users are locked out on their next request. Nothing is deleted.', label: 'Suspend' }, () => setStatus(c, 'SUSPENDED'))}>Suspend</Button>
-              : <Button small disabled={action.busy} onClick={() => confirm.ask({ title: `Reactivate ${c.name}?`, body: 'Its users can sign in again.', label: 'Reactivate', danger: false }, () => setStatus(c, 'ACTIVE'))}>Reactivate</Button>}
+          actions={(c) => (
+            <>
+              <Button small onClick={() => setEditing(c)}>Features</Button>{' '}
+              {c.status === 'ACTIVE'
+                ? <Button small variant="danger" disabled={action.busy} onClick={() => confirm.ask({ title: `Suspend ${c.name}?`, body: 'All its users are locked out on their next request. Nothing is deleted.', label: 'Suspend' }, () => setStatus(c, 'SUSPENDED'))}>Suspend</Button>
+                : <Button small disabled={action.busy} onClick={() => confirm.ask({ title: `Reactivate ${c.name}?`, body: 'Its users can sign in again.', label: 'Reactivate', danger: false }, () => setStatus(c, 'ACTIVE'))}>Reactivate</Button>}
+            </>
+          )}
         />
       )}
       {confirm.dialog}
       {open && <CreateCollege onClose={() => { setOpen(false); reload(); }} />}
+      {editing && <Features c={editing} onClose={() => { setEditing(null); reload(); }} />}
     </>
+  );
+}
+
+function Features({ c, onClose }) {
+  const { uid } = useCtx();
+  const [off, setOff] = useState(c.off ?? []);
+  const { busy, error, run } = useAction();
+  const save = (e) => {
+    e.preventDefault();
+    run(async () => {
+      const batch = writeBatch(db);
+      const auditId = platformAudit(batch, uid, 'COLLEGE_FEATURES', c.id, { name: c.name, off });
+      batch.update(doc(db, 'institutions', c.id), { off, updatedAt: serverTimestamp(), auditId });
+      await batch.commit();
+      onClose();
+    });
+  };
+  return (
+    <Modal title={`Features for ${c.name}`} onClose={onClose}>
+      <form onSubmit={save}>
+        <Alert kind="error">{error}</Alert>
+        <p className="muted mt-0">A feature you untick disappears for everyone in this college the next time they load the app. Its records are kept and come back when you tick it again.</p>
+        {FEATURES.map(([key, label]) => (
+          <label className="flex items-center gap-2.5 py-1.5" key={key}>
+            <input type="checkbox" checked={!off.includes(key)} onChange={(e) => setOff((now) => (e.target.checked ? now.filter((k) => k !== key) : [...now, key]))} />
+            {label}
+          </label>
+        ))}
+        <div className="row">
+          <Button variant="primary" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save'}</Button>
+          <Button onClick={onClose}>Cancel</Button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 

@@ -31,7 +31,7 @@ Related documents: [product.md](product.md) (what the product does), [system_des
 
 | Role | What they can do |
 |---|---|
-| Platform admin | Create and suspend colleges, manage platform admins. Cannot read any college's data |
+| Platform admin | Create and suspend colleges, switch features on or off per college, manage platform admins. Cannot read any college's data |
 | Super admin | Everything a college admin does, plus college settings (name, time zone, grade points), the CSV backup, and creating college admins |
 | College admin | Students, faculty, academics, timetable, attendance, exams and results, assignments, fees, class materials, announcements, requests inbox, library, CSV import, class promotion, calendar, users and audit log |
 | Faculty | Attendance, marks entry, assignments, class materials, timetable, calendar, library, leave requests and concerns. The dashboard shows classes taught, own attendance and leave, and the class running now |
@@ -54,6 +54,7 @@ Related documents: [product.md](product.md) (what the product does), [system_des
 - **Library:** created per college by an admin (name and librarian email). Each library has its own librarian login and books. A loan is 14 days and a student may hold 3 books per library. Fines are off. The 3-book limit is checked by the app, not the rules.
 - **Import and promotion:** students and faculty import from CSV with row-by-row results. Promoting a class moves one section's active enrollments to another semester. If it stops part-way, run it again. CSV exports neutralise cells starting with `=`, `+`, `-` or `@`.
 - **Live refresh:** pages reload when someone else saves, at most every 2 minutes and only in the visible tab, to stay inside the free read quota. Bell and search use a few reads on load, never live listeners.
+- **Feature flags:** on the Colleges page, a platform admin can switch any module off for one college (the list is in [src/lib/features.js](src/lib/features.js)). It disappears from the menu, its address, the dashboard, notifications and search the next time users load the app. Parent and librarian logins are refused while their feature is off, and "Download everything" still includes its records. Records are kept. This hides the feature in the app; the security rules do not block it.
 - **Offline:** a service worker keeps the app shell only. Data is never cached by it, and saving needs a connection.
 
 ## Setup
