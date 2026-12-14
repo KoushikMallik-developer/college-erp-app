@@ -67,7 +67,7 @@ function AdminFees() {
 
   const go = (e) => {
     e.preventDefault();
-    if (text.trim()) search.run(async () => { setStudent(null); setFound((await searchPeople(iid, text)).students); });
+    if (text.trim()) search.run(async () => { setStudent(null); setFound((await searchPeople(iid, text, true)).students); });
   };
   // Reads every entry once, on request: the cost grows with the ledger, so it is not loaded with the page.
   const loadOwing = () => everyone.run(async () => setOwing(feeDebtors(await list(tcol(iid, 'fees')))));
@@ -96,7 +96,7 @@ function AdminFees() {
       <Alert kind="error">{search.error || ledger.error?.message}</Alert>
       {found && !student && (found.length === 0 ? <p className="muted">No student found for “{text.trim()}”. Names are matched from the start.</p> : (
         <ul className={linkList} style={{ marginBottom: 16 }}>
-          {found.map((s) => <li key={s.id}><button type="button" className={linkBtn} onClick={() => setStudent(s)}>{s.name} <span className="muted">{s.enrollmentNumber}</span></button></li>)}
+          {found.map((s) => <li key={s.id}><button type="button" className={linkBtn} onClick={() => setStudent(s)}>{s.name} <span className="muted">{s.enrollmentNumber}{s.status === 'INACTIVE' && ' · inactive'}</span></button></li>)}
         </ul>
       ))}
       {student && (

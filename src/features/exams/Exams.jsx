@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { addDoc, getCountFromServer, getDoc, orderBy, query, serverTimestamp, setDoc, where, writeBatch } from 'firebase/firestore';
+import { addDoc, deleteDoc, getCountFromServer, getDoc, orderBy, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { ROLES, isWardRole, tcol, tdoc } from '../../lib/tenant';
@@ -42,44 +42,49 @@ function AdminExams() {
         actions={(e) => <Button small onClick={() => setOpenId(e.id === openId ? '' : e.id)}>{e.id === openId ? 'Close' : 'Manage'}</Button>}
       />
       {exam && <ExamManager key={exam.id} exam={exam} onChange={reload} />}
-      {creating && <CreateExam onClose={(saved) => { setCreating(false); if (saved) reload(); }} />}
+      {creating && <ExamForm onClose={(saved) => { setCreating(false); if (saved) reload(); }} />}
     </>
   );
 }
 
-function CreateExam({ onClose }) {
+// Creates an exam, or edits one. The semester is fixed once created: papers and marks belong to it.
+function ExamForm({ exam, onClose }) {
   const { iid, today } = useCtx();
   const semesters = useAsync(async () => {
+    if (exam) return []; // editing shows no semester dropdown
     const [open, rows] = await Promise.all([openFilter(iid, today()), list(tcol(iid, 'semesters'))]);
     return rows.filter(open);
   }, [iid]);
-  const { values, bind } = useForm({ name: '', type: '', semesterId: '', startDate: '', endDate: '' });
+  const { values, bind } = useForm({ name: exam?.name ?? '', type: exam?.type ?? '', semesterId: '', startDate: exam?.startDate ?? '', endDate: exam?.endDate ?? '' });
   const { busy, error, run } = useAction();
   const submit = (e) => {
     e.preventDefault();
     run(async () => {
-      const sem = byId(semesters.data)[values.semesterId];
-      await addDoc(tcol(iid, 'exams'), {
-        name: values.name.trim(), type: values.type.trim(), courseId: sem.courseId, semesterId: sem.id,
-        academicYearId: sem.academicYearId, startDate: values.startDate, endDate: values.endDate,
-        status: 'DRAFT', createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
-      });
+      const fields = { name: values.name.trim(), type: values.type.trim(), startDate: values.startDate, endDate: values.endDate, updatedAt: serverTimestamp() };
+      if (exam) await updateDoc(tdoc(iid, 'exams', exam.id), fields);
+      else {
+        const sem = byId(semesters.data)[values.semesterId];
+        await addDoc(tcol(iid, 'exams'), {
+          ...fields, courseId: sem.courseId, semesterId: sem.id, academicYearId: sem.academicYearId,
+          status: 'DRAFT', createdAt: serverTimestamp(),
+        });
+      }
       onClose(true);
     });
   };
   return (
-    <Modal title="Create exam" onClose={() => onClose(false)}>
+    <Modal title={exam ? 'Edit exam' : 'Create exam'} onClose={() => onClose(false)}>
       <form onSubmit={submit}>
         <Alert kind="error">{error}</Alert>
         <div className="form-grid">
           <Input label="Name" required {...bind('name')} />
           <Input label="Type" hint="e.g. Mid-term, Final" required {...bind('type')} />
-          <Select label="Semester" required options={toOptions(semesters.data ?? [])} {...bind('semesterId')} />
+          {!exam && <Select label="Semester" required options={toOptions(semesters.data ?? [])} {...bind('semesterId')} />}
           <Input label="Start date" type="date" required {...bind('startDate')} />
           <Input label="End date" type="date" required {...bind('endDate')} />
         </div>
         <div className="row mt-3">
-          <Button variant="primary" type="submit" disabled={busy}>Create</Button>
+          <Button variant="primary" type="submit" disabled={busy}>{exam ? 'Save' : 'Create'}</Button>
           <Button onClick={() => onClose(false)}>Cancel</Button>
         </div>
       </form>
@@ -122,6 +127,7 @@ function ExamManager({ exam, onChange }) {
   const { data, loading, error, reload } = useAsync(() => loadSummary(iid, exam), [exam.id, exam.status]);
   const [details, setDetails] = useState(null); // the full check, only after the admin asks for it
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState(false);
   const action = useAction();
   const confirm = useConfirm();
 
@@ -145,6 +151,12 @@ function ExamManager({ exam, onChange }) {
   const expected = data.students * data.examSubjects.length;
 
   const checkMarks = () => action.run(async () => setDetails(await loadExam(iid, exam)));
+
+  const deleteExam = () =>
+    action.run(async () => {
+      await deleteDoc(tdoc(iid, 'exams', exam.id));
+      onChange();
+    });
 
   const askRemovePaper = (es) =>
     action.run(async () => {
@@ -240,6 +252,14 @@ function ExamManager({ exam, onChange }) {
   return (
     <div className="card" style={{ marginTop: 16 }}>
       <h2>{exam.name}</h2>
+      {draft && (
+        <div className="row mb-3">
+          <Button small onClick={() => setEditing(true)}>Edit exam</Button>
+          <Button small variant="danger" disabled={action.busy || data.examSubjects.length > 0} onClick={() => confirm.ask({ title: `Delete ${exam.name}?`, body: 'The exam is removed for good.', label: 'Delete' }, deleteExam)}>Delete exam</Button>
+          {data.examSubjects.length > 0 && <span className="muted">Remove its papers to delete it.</span>}
+        </div>
+      )}
+      {editing && <ExamForm exam={exam} onClose={(saved) => { setEditing(false); if (saved) onChange(); }} />}
       <Alert kind="error">{action.error}</Alert>
       <Alert kind="ok">{action.done}</Alert>
       <h3>Papers</h3>

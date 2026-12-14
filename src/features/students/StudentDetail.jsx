@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams, useNavigate, Link } from 'react-router-dom';
 import { collection, doc, getDoc, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { tcol, tdoc } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
-import { byId, createAuthUser, list, openFilter, sendSetPasswordEmail } from '../../lib/data';
+import { byId, createLogin, list, openFilter, sendSetPasswordEmail } from '../../lib/data';
+import { useRemovePerson } from '../../lib/remove';
 import FilePanel from '../../components/FilePanel';
 import ReportCard from './ReportCard';
 import { Alert, Badge, Button, Facts, Input, Loading, Modal, PageHeader, Select, Table, Tabs, toOptions, useAction, useAsync, useConfirm, useForm } from '../../components/ui';
@@ -55,7 +56,7 @@ function ParentLogin({ s }) {
     e.preventDefault();
     run(async () => {
       const email = values.email.trim().toLowerCase();
-      const parentUid = await createAuthUser(email);
+      const parentUid = await createLogin(iid, 'PARENT', email);
       const batch = writeBatch(db);
       const auditId = audit(batch, { iid, uid }, 'PARENT_CREATED', 'users', parentUid, { studentId: s.id });
       batch.set(doc(db, 'users', parentUid), {
@@ -108,6 +109,8 @@ function Profile({ s, reload }) {
   const [editing, setEditing] = useState(false);
   const { busy, error, done, run } = useAction();
   const confirm = useConfirm();
+  const navigate = useNavigate();
+  const del = useRemovePerson('students', () => navigate('/students'));
 
   // One batch: the profile status, the login and a new audit entry. Changing only the status would leave the login working.
   const setActive = (active) =>
@@ -127,7 +130,7 @@ function Profile({ s, reload }) {
 
   return (
     <div className="card">
-      <Alert kind="error">{error}</Alert>
+      <Alert kind="error">{error || del.error}</Alert>
       <Alert kind="ok">{done}</Alert>
       <Facts items={[['Enrollment number', s.enrollmentNumber], ['Email', s.email], ['Full name', s.name], ['Phone', s.phone], ['Admission date', s.admissionDate]]} />
       <div className="row">
@@ -135,15 +138,17 @@ function Profile({ s, reload }) {
         {s.status === 'ACTIVE'
           ? <Button variant="danger" disabled={busy} onClick={() => confirm.ask({ title: `Deactivate ${s.name}?`, body: 'Their login is blocked and their current enrollments are withdrawn.', label: 'Deactivate' }, () => setActive(false))}>Deactivate</Button>
           : <Button disabled={busy} onClick={() => confirm.ask({ title: `Reactivate ${s.name}?`, body: 'Their login works again. You will need to enroll them in a class again.', label: 'Reactivate', danger: false }, () => setActive(true))}>Reactivate</Button>}
+        <Button variant="danger" disabled={busy || del.busy} onClick={() => del.ask(s)}>Delete</Button>
       </div>
       {!s.uid && <p className="muted">This student has no login.</p>}
       {confirm.dialog}
+      {del.dialog}
       {editing && <EditStudent s={s} onClose={(saved) => { setEditing(false); if (saved) reload(); }} />}
     </div>
   );
 }
 
-function EditStudent({ s, onClose }) {
+export function EditStudent({ s, onClose }) {
   const { iid, uid } = useCtx();
   const { values, bind } = useForm({ name: s.name, phone: s.phone ?? '', admissionDate: s.admissionDate ?? '' });
   const { busy, error, run } = useAction();

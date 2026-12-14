@@ -5,21 +5,25 @@ import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { tcol } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
-import { createAuthUser, list, sendSetPasswordEmail } from '../../lib/data';
+import { createLogin, list, sendSetPasswordEmail } from '../../lib/data';
 import { usePaged } from '../../lib/paged';
 import { toCsv } from '../../lib/calc';
 import { Alert, Badge, Button, Input, Modal, PageHeader, Select, Table, downloadCsv, toOptions, useAction, useAsync, useForm } from '../../components/ui';
 import ImportCsv from '../../components/ImportCsv';
+import { useRemovePerson } from '../../lib/remove';
+import { EditFaculty } from './FacultyDetail';
 
 export default function Faculty() {
   const { iid } = useCtx();
   const [status, setStatus] = useState('ACTIVE');
   const [creating, setCreating] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [editing, setEditing] = useState(null);
   const page = usePaged(
     () => query(tcol(iid, 'faculty'), ...(status ? [where('status', '==', status)] : []), orderBy('name')),
     [iid, status],
   );
+  const del = useRemovePerson('faculty', () => page.reload());
   return (
     <>
       <PageHeader title="Faculty">
@@ -32,7 +36,7 @@ export default function Faculty() {
         <Select label="Status" value={status} onChange={setStatus} placeholder="All"
           options={[{ value: 'ACTIVE', label: 'Active' }, { value: 'INACTIVE', label: 'Inactive' }]} />
       </div>
-      <Alert kind="error">{page.error?.message}</Alert>
+      <Alert kind="error">{page.error?.message || del.error}</Alert>
       <Table plain
         rows={page.rows}
         empty={page.loading ? 'Loading…' : 'No faculty found.'}
@@ -42,7 +46,15 @@ export default function Faculty() {
           { key: 'designation', label: 'Designation' },
           { key: 'status', label: 'Status', render: (f) => <Badge kind={f.status === 'ACTIVE' ? 'ok' : 'bad'}>{f.status}</Badge> },
         ]}
+        actions={(f) => (
+          <>
+            <Button small onClick={() => setEditing(f)}>Edit</Button>{' '}
+            <Button small variant="danger" disabled={del.busy} onClick={() => del.ask(f)}>Delete</Button>
+          </>
+        )}
       />
+      {del.dialog}
+      {editing && <EditFaculty f={editing} onClose={(saved) => { setEditing(null); if (saved) page.reload(); }} />}
       {page.more && <div className="row mt-3"><Button onClick={page.loadMore}>Load more</Button></div>}
       {importing && <ImportFaculty onClose={(saved) => { setImporting(false); if (saved) page.reload(); }} />}
       {creating && <CreateFaculty onClose={(saved) => { setCreating(false); if (saved) page.reload(); }} />}
@@ -53,7 +65,7 @@ export default function Faculty() {
 // Saves one faculty member and their login. Shared by the form and the CSV import.
 async function saveFaculty({ iid, uid }, values, uids) {
   const email = values.email.trim().toLowerCase();
-  const loginUid = (uids[email] ??= await createAuthUser(email));
+  const loginUid = (uids[email] ??= await createLogin(iid, 'FACULTY', email));
   const ref = doc(tcol(iid, 'faculty'));
   const batch = writeBatch(db);
   const stamps = { createdAt: serverTimestamp(), updatedAt: serverTimestamp() };

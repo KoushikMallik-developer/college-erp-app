@@ -4,7 +4,7 @@ import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { ROLES, isAdminRole, tcol, tdoc } from '../../lib/tenant';
 import { currentEnrollment, generateTimetable, periodTimes, roomKey, slotLocks } from '../../lib/calc';
-import { byId, chunk, list } from '../../lib/data';
+import { byId, chunk, list, openFilter } from '../../lib/data';
 import { Alert, Button, Input, Loading, Modal, PageHeader, Select, Table, toOptions, useAction, useAsync, useForm, checkCls } from '../../components/ui';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -77,11 +77,15 @@ function MyTimetable({ by }) {
 }
 
 function AdminTimetable() {
-  const { iid } = useCtx();
+  const { iid, today } = useCtx();
+  const [showOld, setShowOld] = useState(false);
   const [sectionId, setSectionId] = useState('');
   const [editing, setEditing] = useState(null);
   const [generating, setGenerating] = useState(false);
-  const sections = useAsync(() => list(tcol(iid, 'sections')), [iid]);
+  const sections = useAsync(async () => {
+    const [open, rows] = await Promise.all([openFilter(iid, today()), list(tcol(iid, 'sections'))]);
+    return rows.map((s) => ({ ...s, open: open(s) }));
+  }, [iid]);
   const slots = useAsync(
     () => (sectionId ? list(query(tcol(iid, 'timetableSlots'), where('sectionId', '==', sectionId))) : Promise.resolve([])),
     [iid, sectionId],
@@ -90,7 +94,8 @@ function AdminTimetable() {
   return (
     <>
       <div className="row mb-3">
-        <Select label="Section" value={sectionId} onChange={setSectionId} options={toOptions(sections.data)} />
+        <Select label="Section" value={sectionId} onChange={setSectionId} options={toOptions(sections.data.filter((s) => showOld || s.open || s.id === sectionId))} />
+        {sections.data.some((s) => !s.open) && <label className={checkCls}><input type="checkbox" checked={showOld} onChange={(e) => setShowOld(e.target.checked)} /> Show old sections</label>}
         {sectionId && <Button variant="primary" onClick={() => setGenerating(true)}>Generate automatically</Button>}
       </div>
       <Alert kind="error">{slots.error?.message}</Alert>
@@ -108,6 +113,12 @@ function AdminTimetable() {
       )}
     </>
   );
+}
+
+// Classes left out of the pickers because their teacher is inactive; without this the list just looks empty.
+function NoTeacher({ rows, not }) {
+  if (!rows.length) return null;
+  return <Alert kind="info">No teacher, so not {not}: {rows.map((a) => a.subjectName).join(', ')}. Use Replace teacher under Academics.</Alert>;
 }
 
 function SlotForm({ slot, onClose }) {
@@ -189,7 +200,7 @@ function SlotForm({ slot, onClose }) {
               required={isNew}
               value={values.assignmentId}
               onChange={bind('assignmentId').onChange}
-              options={(assignments.data ?? []).map((a) => ({ value: a.id, label: `${a.subjectName} — ${a.facultyName}` }))}
+              options={(assignments.data ?? []).filter((a) => !a.teacherInactive).map((a) => ({ value: a.id, label: `${a.subjectName} — ${a.facultyName}` }))}
               placeholder={isNew ? 'Select…' : 'Keep current'}
             />
           ) : null}
@@ -197,6 +208,7 @@ function SlotForm({ slot, onClose }) {
           <Select label="Day" required options={DAYS.map((d, i) => ({ value: String(i + 1), label: d }))} {...bind('dayOfWeek')} />
           <Select label="Period" required options={rowsFor(Object.keys(slot.times).map((p) => ({ period: Number(p) }))).map((p) => ({ value: String(p), label: String(p) }))} {...bind('period')} />
         </div>
+        <NoTeacher rows={(assignments.data ?? []).filter((a) => a.teacherInactive)} not="offered" />
         {assignments.data?.length === 0 && <Alert kind="info">No active teaching assignments for this section yet. Add one under Academics.</Alert>}
         <div className="row mt-3">
           <Button variant="primary" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save'}</Button>
@@ -272,6 +284,10 @@ function Generate({ sectionId, onClose }) {
 
   const toggleDay = (d) => set((v) => ({ ...v, days: v.days.includes(d) ? v.days.filter((x) => x !== d) : [...v.days, d].sort() }));
   const sessions = (a) => values.perWeek[a.id] ?? 3;
+  // A class without a teacher cannot be scheduled. Its current periods are left alone, not removed with the rest.
+  const taught = (assignments.data ?? []).filter((a) => !a.teacherInactive);
+  const skipped = (assignments.data ?? []).filter((a) => a.teacherInactive);
+  const skippedNote = <NoTeacher rows={skipped} not="scheduled (current periods stay)" />;
 
   const generate = (e) => {
     e.preventDefault();
@@ -282,10 +298,10 @@ function Generate({ sectionId, onClose }) {
       if (!values.days.length) throw new Error('Choose at least one day.');
       const times = periodTimes(values.start, values.end, values.mins);
       if (!times.length) throw new Error('The college must end after it starts, and a class must be at least 5 minutes and fit in the day.');
-      const requirements = assignments.data.map((a) => ({ id: a.id, facultyId: a.facultyId, perWeek: Number(sessions(a)) })).filter((r) => r.perWeek > 0);
+      const requirements = taught.map((a) => ({ id: a.id, facultyId: a.facultyId, perWeek: Number(sessions(a)) })).filter((r) => r.perWeek > 0);
       if (!requirements.length) throw new Error('Give at least one subject some classes per week.');
       const keys = names.map(([key]) => key);
-      const facultyIds = [...new Set(assignments.data.map((a) => a.facultyId))];
+      const facultyIds = [...new Set(taught.map((a) => a.facultyId))];
       // Only what can clash: these teachers' classes, these rooms' classes, and this section's own. Not the whole college.
       const [byFaculty, byRoom, own] = await Promise.all([
         Promise.all(chunk(facultyIds, 30).map((ids) => list(query(tcol(iid, 'timetableSlots'), where('facultyId', 'in', ids))))),
@@ -293,11 +309,14 @@ function Generate({ sectionId, onClose }) {
         list(query(tcol(iid, 'timetableSlots'), where('sectionId', '==', sectionId))),
       ]);
       const all = new Map([...byFaculty.flat(), ...byRoom.flat(), ...own].map((x) => [x.id, x]));
-      const kept = [...all.values()].filter((x) => !(values.clear && x.sectionId === sectionId));
+      const stays = new Set(skipped.map((a) => a.id));
+      const removed = values.clear ? own.filter((x) => !stays.has(x.assignmentId)) : [];
+      const gone = new Set(removed.map((x) => x.id));
+      const kept = [...all.values()].filter((x) => !gone.has(x.id));
       const busy = new Set(kept.flatMap(slotLocks));
       const periods = times.map((_, i) => i + 1);
       const result = generateTimetable({ sectionId, requirements, days: values.days, periods, rooms: keys, busy });
-      setPlan({ ...result, requirements, kept: kept.filter((x) => x.sectionId === sectionId), roomName: Object.fromEntries(names), remove: values.clear ? own : [], periods, times });
+      setPlan({ ...result, requirements, kept: kept.filter((x) => x.sectionId === sectionId), roomName: Object.fromEntries(names), remove: removed, periods, times });
     });
   };
 
@@ -352,6 +371,7 @@ function Generate({ sectionId, onClose }) {
     return (
       <Modal wide title="Generate timetable" onClose={busy ? () => {} : () => onClose(false)}>
         <Alert kind="error">{error}</Alert>
+        {skippedNote}
         <p><strong>{plan.placements.length}</strong> classes will be added{plan.remove.length > 0 && <>, after removing this section's <strong>{plan.remove.length}</strong> current classes</>}.</p>
         {plan.unplaced.length > 0 && (
           <Alert kind="error">
@@ -369,7 +389,7 @@ function Generate({ sectionId, onClose }) {
                   {values.days.map((d) => (
                     <td key={d}>
                       {at(d, p).map((x) => <div key={x.id}><strong>{subject[x.id].subjectName}</strong><div className="muted">{plan.roomName[x.roomKey]}</div></div>)}
-                      {!values.clear && keptAt(d, p).map((x) => <div key={x.id} className="muted">{x.subjectName} (already there)</div>)}
+                      {keptAt(d, p).map((x) => <div key={x.id} className="muted">{x.subjectName} (already there)</div>)}
                     </td>
                   ))}
                 </tr>
@@ -391,8 +411,9 @@ function Generate({ sectionId, onClose }) {
     <Modal wide title="Generate timetable" onClose={() => onClose(false)}>
       <form onSubmit={generate}>
         <Alert kind="error">{error}</Alert>
-        {assignments.data.length === 0 ? (
-          <Alert kind="info">This section has no active teaching assignments yet. Add them under Academics first.</Alert>
+        {skippedNote}
+        {taught.length === 0 ? (
+          !skipped.length && <Alert kind="info">This section has no active teaching assignments yet. Add them under Academics first.</Alert>
         ) : (
           <>
             <fieldset className="mx-0 mt-0 mb-3 flex flex-wrap gap-x-4 gap-y-1 border-0 p-0 [&>legend]:mb-1.5 [&>legend]:p-0 [&>legend]:text-[13px] [&>legend]:font-semibold">
@@ -411,7 +432,7 @@ function Generate({ sectionId, onClose }) {
             </div>
             <h3>Classes per week</h3>
             <Table plain
-              rows={assignments.data}
+              rows={taught}
               columns={[
                 { key: 'subjectName', label: 'Subject' },
                 { key: 'facultyName', label: 'Teacher' },
@@ -432,7 +453,7 @@ function Generate({ sectionId, onClose }) {
         )}
         <div className="row">
           <Button onClick={() => onClose(false)}>Cancel</Button>
-          <Button variant="primary" type="submit" disabled={busy || assignments.data.length === 0}>{busy ? 'Working…' : 'Generate'}</Button>
+          <Button variant="primary" type="submit" disabled={busy || taught.length === 0}>{busy ? 'Working…' : 'Generate'}</Button>
         </div>
       </form>
     </Modal>

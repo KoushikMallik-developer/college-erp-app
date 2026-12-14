@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { doc, getDoc, query, serverTimestamp, updateDoc, where, writeBatch } from 'firebase/firestore';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { doc, getDoc, query, serverTimestamp, where, writeBatch } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { tcol, tdoc } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
-import { chunk, list } from '../../lib/data';
+import { list, setTeacherOnClasses } from '../../lib/data';
+import { useRemovePerson } from '../../lib/remove';
 import FilePanel from '../../components/FilePanel';
 import { Alert, Badge, Button, Facts, Input, Loading, Modal, PageHeader, Table, Tabs, useAction, useAsync, useConfirm, useForm } from '../../components/ui';
 
@@ -37,69 +38,61 @@ export default function FacultyDetail() {
 }
 
 function Profile({ f, reload }) {
-  const { iid, uid } = useCtx();
+  const { iid, uid, today } = useCtx();
   const [editing, setEditing] = useState(false);
   const { busy, error, done, run } = useAction();
   const confirm = useConfirm();
+  const navigate = useNavigate();
+  const del = useRemovePerson('faculty', () => navigate('/faculty'));
 
   const setActive = (active) =>
     run(async () => {
+      // Classes first: if this fails the profile is unchanged and the button can be pressed again.
+      await setTeacherOnClasses(iid, f.id, f.name, !active, today());
       const batch = writeBatch(db);
       const auditId = audit(batch, { iid, uid }, active ? 'FACULTY_REACTIVATED' : 'FACULTY_DEACTIVATED', 'faculty', f.id, {});
       batch.update(tdoc(iid, 'faculty', f.id), { status: active ? 'ACTIVE' : 'INACTIVE', updatedAt: serverTimestamp() });
       if (f.uid) batch.update(doc(db, 'users', f.uid), { active, updatedAt: serverTimestamp(), auditId });
       await batch.commit();
       reload();
-    }, active ? 'Reactivated.' : 'Deactivated. Their login is blocked. Replace them on their classes under Academics.');
+    }, active ? 'Reactivated.' : 'Deactivated. Their login is blocked and their classes show "No teacher". Replace them under Academics.');
 
   return (
     <div className="card">
-      <Alert kind="error">{error}</Alert>
+      <Alert kind="error">{error || del.error}</Alert>
       <Alert kind="ok">{done}</Alert>
       <Facts items={[['Employee code', f.employeeCode], ['Email', f.email], ['Full name', f.name], ['Phone', f.phone], ['Designation', f.designation]]} />
       <div className="row">
         <Button variant="primary" disabled={busy} onClick={() => setEditing(true)}>Edit details</Button>
         {f.status === 'ACTIVE'
-          ? <Button variant="danger" disabled={busy} onClick={() => confirm.ask({ title: `Deactivate ${f.name}?`, body: 'Their login is blocked. Replace them on their classes under Academics.', label: 'Deactivate' }, () => setActive(false))}>Deactivate</Button>
+          ? <Button variant="danger" disabled={busy} onClick={() => confirm.ask({ title: `Deactivate ${f.name}?`, body: 'Their login is blocked and their classes show "No teacher" until you replace them under Academics.', label: 'Deactivate' }, () => setActive(false))}>Deactivate</Button>
           : <Button disabled={busy} onClick={() => confirm.ask({ title: `Reactivate ${f.name}?`, body: 'Their login works again.', label: 'Reactivate', danger: false }, () => setActive(true))}>Reactivate</Button>}
+        <Button variant="danger" disabled={busy || del.busy} onClick={() => del.ask(f)}>Delete</Button>
       </div>
       {confirm.dialog}
+      {del.dialog}
       {editing && <EditFaculty f={f} onClose={(saved) => { setEditing(false); if (saved) reload(); }} />}
     </div>
   );
 }
 
-function EditFaculty({ f, onClose }) {
-  const { iid, uid } = useCtx();
+export function EditFaculty({ f, onClose }) {
+  const { iid, uid, today } = useCtx();
   const { values, bind } = useForm({ name: f.name, phone: f.phone ?? '', designation: f.designation ?? '' });
   const { busy, error, run } = useAction();
   const save = (e) => {
     e.preventDefault();
     run(async () => {
       const name = values.name.trim();
-      if (name !== f.name) {
-        const [assignments, slots] = await Promise.all([
-          list(query(tcol(iid, 'teachingAssignments'), where('facultyId', '==', f.id))),
-          list(query(tcol(iid, 'timetableSlots'), where('facultyId', '==', f.id))),
-        ]);
-        // A slot write costs 3 rule lookups and one batch allows about 20, so a few at a time. Slots go first: if one
-        // fails, the profile is unchanged and saving again repeats the same updates.
-        for (const part of chunk(slots, 5)) {
-          const b = writeBatch(db);
-          part.forEach((sl) => b.update(tdoc(iid, 'timetableSlots', sl.id), { facultyName: name, updatedAt: serverTimestamp() }));
-          await b.commit();
-        }
-        const batch = writeBatch(db);
-        batch.update(tdoc(iid, 'faculty', f.id), { ...values, name, updatedAt: serverTimestamp() });
-        assignments.forEach((a) => batch.update(tdoc(iid, 'teachingAssignments', a.id), { facultyName: name, updatedAt: serverTimestamp() }));
-        if (f.uid) {
-          const auditId = audit(batch, { iid, uid }, 'FACULTY_RENAMED', 'faculty', f.id, { old: f.name, new: name });
-          batch.update(doc(db, 'users', f.uid), { displayName: name, updatedAt: serverTimestamp(), auditId });
-        }
-        await batch.commit();
-      } else {
-        await updateDoc(tdoc(iid, 'faculty', f.id), { ...values, updatedAt: serverTimestamp() });
+      // An inactive teacher's classes say "No teacher"; reactivating writes the new name there.
+      if (name !== f.name && f.status === 'ACTIVE') await setTeacherOnClasses(iid, f.id, name, false, today());
+      const batch = writeBatch(db);
+      batch.update(tdoc(iid, 'faculty', f.id), { ...values, name, updatedAt: serverTimestamp() });
+      if (name !== f.name && f.uid) {
+        const auditId = audit(batch, { iid, uid }, 'FACULTY_RENAMED', 'faculty', f.id, { old: f.name, new: name });
+        batch.update(doc(db, 'users', f.uid), { displayName: name, updatedAt: serverTimestamp(), auditId });
       }
+      await batch.commit();
       onClose(true);
     });
   };

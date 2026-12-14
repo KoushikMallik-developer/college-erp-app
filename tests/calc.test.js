@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { splitPromotion, addDays, overdueDays, toCsv, csvEscape, leaveOverlaps, parseCsv, applyChanges, attendanceAdvice, validLink, taskState, feeBalance, feeDebtors, validAmount, docRows, cgpa, DEFAULT_SCALE, gpa, parseGradeScale, scaleOf, classAlerts, classNow, defaultPeriod, periodChoices, generateTimetable, nowIn, periodTimes, slotLocks, attendanceBySubject, attendanceEntries, attendanceStreak, checkExam, groupByCost, computeResult, classLine, currentEnrollment, isOpen, enrollmentKey, percent, planAttendanceWrites, loginEmail, recordKey, roomKey, todayIn, validTimeZone } from '../src/lib/calc';
+import { dayBefore, splitPromotion, addDays, overdueDays, toCsv, csvEscape, leaveOverlaps, parseCsv, applyChanges, attendanceAdvice, validLink, taskState, feeBalance, feeDebtors, validAmount, docRows, cgpa, DEFAULT_SCALE, gpa, parseGradeScale, scaleOf, classAlerts, classNow, defaultPeriod, periodChoices, generateTimetable, nowIn, periodTimes, slotLocks, attendanceBySubject, attendanceEntries, attendanceStreak, checkExam, groupByCost, computeResult, classLine, currentEnrollment, isOpen, enrollmentKey, percent, planAttendanceWrites, loginEmail, recordKey, roomKey, todayIn, validTimeZone } from '../src/lib/calc';
 
 describe('attendance', () => {
   it('excludes leave from the percentage', () => {
@@ -428,4 +428,8 @@ it('offers nothing that is inactive, in a finished year, or under either', () =>
   expect(open(refs.academicYears.now)).toBe(true); // still current after its end date
   expect(open(refs.academicYears.next)).toBe(true); // can be set up in advance
   expect(open({ courseId: 'gone' })).toBe(true); // a broken link hides nothing
+});
+
+it('the last 7 days start six days back, across a month and a year', () => {
+  expect(dayBefore('2027-01-03', 6)).toBe('2026-12-28');
 });

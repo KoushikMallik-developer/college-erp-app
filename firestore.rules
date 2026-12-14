@@ -152,7 +152,9 @@ service cloud.firestore {
         allow update: if isAdmin(iid)
           && request.resource.data.enrollmentNumber == resource.data.enrollmentNumber
           && request.resource.data.enrollmentKey == resource.data.enrollmentKey;
-        // No delete: deactivate with status instead (history is kept).
+        // Delete is for a student added by mistake (the app refuses when there is history), with their number freed.
+        allow delete: if isAdmin(iid)
+          && !existsAfter(/databases/$(database)/documents/institutions/$(iid)/enrollmentNumberIndex/$(resource.data.enrollmentKey));
 
         match /documents/{docId} {
           allow read: if isAdmin(iid) || (isStudent(iid) && me().studentId == studentId);
@@ -172,12 +174,15 @@ service cloud.firestore {
       match /enrollmentNumberIndex/{key} {
         allow read: if isAdmin(iid);
         allow get: if isLibrarian(iid) && libraryOn(iid, me().libraryId);
-        allow create: if isAdmin(iid);   // create-only: a number can never be reused
+        allow create: if isAdmin(iid);
+        // Never changed. It goes only together with its student.
+        allow delete: if isAdmin(iid)
+          && !existsAfter(/databases/$(database)/documents/institutions/$(iid)/students/$(resource.data.studentId));
       }
 
       match /faculty/{facultyId} {
         allow read: if isAdmin(iid) || (isFaculty(iid) && me().facultyId == facultyId);
-        allow create, update: if isAdmin(iid);
+        allow create, update, delete: if isAdmin(iid);
 
         match /documents/{docId} {
           function mine() {
@@ -423,7 +428,8 @@ service cloud.firestore {
         allow create: if validTask() && (isAdmin(iid)
           || (ownsTask(request.resource.data) && assignment(request.resource.data.assignmentId).facultyId == me().facultyId
               && assignment(request.resource.data.assignmentId).active == true));
-        // No update: the app never edits a task, so a later edit could only dodge validTask().
+        // Only the copied teacher name ever changes (admin, when a teacher is renamed or deactivated), so validTask() still holds.
+        allow update: if isAdmin(iid) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['facultyName', 'updatedAt']);
         allow delete: if isAdmin(iid) || ownsTask(resource.data);
       }
 

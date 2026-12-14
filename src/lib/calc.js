@@ -426,3 +426,5 @@ export function classLine(department, semesterNumber, section) {
   const year = Math.ceil(Number(semesterNumber) / 2);
   return [department, year > 0 && `${year}${['st', 'nd', 'rd'][year - 1] ?? 'th'} year`, section].filter(Boolean).join(' · ');
 }
+
+export const dayBefore = (date, n) => new Date(Date.parse(`${date}T00:00:00Z`) - n * 864e5).toISOString().slice(0, 10);

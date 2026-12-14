@@ -136,7 +136,7 @@ function Assignments() {
         actions={(a) => a.active && (
           <>
             <Button small onClick={() => setMode({ replace: a })}>Replace teacher</Button>{' '}
-            <Button small variant="danger" disabled={action.busy} onClick={() => confirm.ask({ title: 'End this assignment?', body: `${a.facultyName} stops teaching ${data.S[a.subjectId]?.name ?? a.subjectName}. Past attendance and marks stay.`, label: 'End assignment' }, () => deactivate(a))}>End</Button>
+            <Button small variant="danger" disabled={action.busy} onClick={() => confirm.ask({ title: 'End this assignment?', body: `${a.teacherInactive ? 'This class of' : `${a.facultyName} stops teaching`} ${data.S[a.subjectId]?.name ?? a.subjectName}${a.teacherInactive ? ' is closed' : ''}. Past attendance and marks stay.`, label: 'End assignment' }, () => deactivate(a))}>End</Button>
           </>
         )}
       />

@@ -6,10 +6,12 @@ import { useCtx } from '../../app/AuthProvider';
 import { tcol, tdoc } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
 import { enrollmentKey, toCsv } from '../../lib/calc';
-import { createAuthUser, list, openFilter, sendSetPasswordEmail } from '../../lib/data';
+import { createLogin, list, openFilter, sendSetPasswordEmail } from '../../lib/data';
 import { usePaged } from '../../lib/paged';
 import { Alert, Badge, Button, Input, Modal, PageHeader, Select, Table, downloadCsv, toOptions, useAction, useAsync, useForm } from '../../components/ui';
 import ImportCsv from '../../components/ImportCsv';
+import { useRemovePerson } from '../../lib/remove';
+import { EditStudent } from './StudentDetail';
 import Promote from './Promote';
 
 export default function Students() {
@@ -19,6 +21,7 @@ export default function Students() {
   const [creating, setCreating] = useState(false);
   const [tool, setTool] = useState(null); // 'import' | 'promote'
   const key = enrollmentKey(search);
+  const [editing, setEditing] = useState(null);
   const page = usePaged(() => {
     const c = [];
     if (status) c.push(where('status', '==', status));
@@ -26,6 +29,7 @@ export default function Students() {
     return query(tcol(iid, 'students'), ...c, orderBy('enrollmentKey'));
   }, [iid, status, key]);
 
+  const del = useRemovePerson('students', () => page.reload());
   return (
     <>
       <PageHeader title="Students">
@@ -42,7 +46,7 @@ export default function Students() {
           options={[{ value: 'ACTIVE', label: 'Active' }, { value: 'INACTIVE', label: 'Inactive' }]}
         />
       </div>
-      <Alert kind="error">{page.error?.message}</Alert>
+      <Alert kind="error">{page.error?.message || del.error}</Alert>
       <Table plain
         rows={page.rows}
         empty={page.loading ? 'Loading…' : 'No students found.'}
@@ -52,7 +56,15 @@ export default function Students() {
           { key: 'email', label: 'Email' },
           { key: 'status', label: 'Status', render: (s) => <Badge kind={s.status === 'ACTIVE' ? 'ok' : 'bad'}>{s.status}</Badge> },
         ]}
+        actions={(s) => (
+          <>
+            <Button small onClick={() => setEditing(s)}>Edit</Button>{' '}
+            <Button small variant="danger" disabled={del.busy} onClick={() => del.ask(s)}>Delete</Button>
+          </>
+        )}
       />
+      {del.dialog}
+      {editing && <EditStudent s={editing} onClose={(saved) => { setEditing(null); if (saved) page.reload(); }} />}
       {page.more && <div className="row mt-3"><Button onClick={page.loadMore}>Load more</Button></div>}
       {tool === 'import' && <ImportStudents onClose={(saved) => { setTool(null); if (saved) page.reload(); }} />}
       {tool === 'promote' && <Promote onClose={() => setTool(null)} />}
@@ -72,7 +84,7 @@ async function saveStudent({ iid, uid }, values, uids) {
   }
   const email = values.email.trim().toLowerCase();
   const wantLogin = values.login && email;
-  const loginUid = wantLogin ? (uids[email] ??= await createAuthUser(email)) : null;
+  const loginUid = wantLogin ? (uids[email] ??= await createLogin(iid, 'STUDENT', email)) : null;
 
   const studentRef = doc(tcol(iid, 'students'));
   const batch = writeBatch(db);

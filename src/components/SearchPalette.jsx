@@ -11,18 +11,20 @@ const END = '';
 const upperFirst = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 // Prefix searches. Firestore compares exactly, so a name is tried as typed and with a capital first letter,
-// and the enrollment key (stored in capitals) with the text in capitals. Five results per kind keeps reads low.
-export async function searchPeople(iid, text) {
+// and the enrollment key (stored in capitals) with the text in capitals. Five results are shown per kind.
+// Inactive people are left out unless `all` (fees: someone who left may still owe).
+export async function searchPeople(iid, text, all = false) {
   const q = text.trim();
+  // shortcut: inactive people are dropped after the read, so an active match behind 20 inactive ones is missed; query by status (needs indexes) if that happens.
   const byPrefix = (col, field, prefix) =>
-    list(query(tcol(iid, col), where(field, '>=', prefix), where(field, '<=', prefix + END), limit(5)));
+    list(query(tcol(iid, col), where(field, '>=', prefix), where(field, '<=', prefix + END), limit(all ? 5 : 20)));
   const variants = [...new Set([q, upperFirst(q)])];
   const [studentsByName, studentsByNumber, faculty] = await Promise.all([
     Promise.all(variants.map((v) => byPrefix('students', 'name', v))),
     byPrefix('students', 'enrollmentKey', q.toUpperCase()),
     Promise.all(variants.map((v) => byPrefix('faculty', 'name', v))),
   ]);
-  const unique = (rows) => [...new Map(rows.flat().map((r) => [r.id, r])).values()].slice(0, 5);
+  const unique = (rows) => [...new Map(rows.flat().filter((r) => all || r.status !== 'INACTIVE').map((r) => [r.id, r])).values()].slice(0, 5);
   return {
     students: unique([...studentsByName, studentsByNumber]),
     faculty: unique(faculty),

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { addDoc, limit, orderBy, query, serverTimestamp, updateDoc, where } from 'firebase/firestore';
+import { addDoc, deleteDoc, limit, orderBy, query, serverTimestamp, updateDoc, where } from 'firebase/firestore';
 import { useCtx } from '../../app/AuthProvider';
 import { ROLES, isAdminRole, tcol, tdoc } from '../../lib/tenant';
 import { list } from '../../lib/data';
@@ -45,6 +45,12 @@ function AdminAnnouncements() {
       reload();
     });
 
+  const remove = (a) =>
+    action.run(async () => {
+      await deleteDoc(tdoc(iid, 'announcements', a.id));
+      reload();
+    });
+
   return (
     <>
       <PageHeader title="Announcements">
@@ -60,6 +66,7 @@ function AdminAnnouncements() {
               <Button small disabled={action.busy} onClick={() => (a.status === 'PUBLISHED'
                 ? confirm.ask({ title: `Archive "${a.title}"?`, body: 'It disappears from everyone\'s announcements. You can publish it again later.', label: 'Archive' }, () => toggle(a))
                 : toggle(a))}>{a.status === 'PUBLISHED' ? 'Archive' : 'Publish again'}</Button>
+              <Button small variant="danger" disabled={action.busy} onClick={() => confirm.ask({ title: `Delete "${a.title}"?`, body: 'It is removed for good. To only hide it, archive it.', label: 'Delete' }, () => remove(a))}>Delete</Button>
             </div>
           </div>
           <p className="whitespace-pre-wrap">{a.body}</p>

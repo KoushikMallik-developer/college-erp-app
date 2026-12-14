@@ -5,8 +5,8 @@ import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { ROLES, isWardRole, tcol, tdoc } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
-import { MIN_ATTENDANCE, STATUSES, attendanceAdvice, attendanceBySubject, attendanceEntries, defaultPeriod, groupByCost, percent, periodChoices, planAttendanceWrites, recordKey, toCsv } from '../../lib/calc';
-import { byId, list } from '../../lib/data';
+import { MIN_ATTENDANCE, STATUSES, attendanceAdvice, attendanceBySubject, attendanceEntries, dayBefore, defaultPeriod, groupByCost, percent, periodChoices, planAttendanceWrites, recordKey, toCsv } from '../../lib/calc';
+import { byId, list, openClasses } from '../../lib/data';
 import { searchPeople } from '../../components/SearchPalette';
 import { Alert, Badge, Button, Input, Loading, PageHeader, Select, Table, Tabs, downloadCsv, useAction, useAsync, linkBtn, linkList } from '../../components/ui';
 
@@ -57,7 +57,7 @@ function ClassRegister() {
       // Timetable switched off or not readable: plain periods 1-8.
       has('timetable') ? list(query(tcol(iid, 'timetableSlots'), where('facultyId', '==', profile.facultyId))).catch(() => []) : [],
     ]);
-    return { classes, slots };
+    return { classes: await openClasses(iid, classes, today()), slots };
   }, [iid]);
   if (assignments.loading) return <Loading />;
   const { classes, slots } = assignments.data ?? { classes: [], slots: [] };
@@ -234,14 +234,32 @@ function keyInRange(k, from, to) {
   return (!from || iso >= from) && (!to || iso <= to);
 }
 
+// The report's time range: the last 7 days unless changed. An empty date means no limit on that side.
+function useRange() {
+  const { today } = useCtx();
+  const [days, setDays] = useState('7');
+  const [custom, setCustom] = useState({ from: '', to: '' });
+  const { from, to } = days === 'custom' ? custom : { from: days ? dayBefore(today(), days - 1) : '', to: '' };
+  const fields = (
+    <>
+      <Select label="Time range" value={days} onChange={setDays} placeholder="All time"
+        options={[{ value: '7', label: 'Last 7 days' }, { value: '30', label: 'Last 30 days' }, { value: '60', label: 'Last 60 days' }, { value: 'custom', label: 'Custom dates' }]} />
+      {days === 'custom' && <>
+        <Input label="From" type="date" value={custom.from} onChange={(v) => setCustom({ ...custom, from: v })} />
+        <Input label="To" type="date" value={custom.to} onChange={(v) => setCustom({ ...custom, to: v })} />
+      </>}
+    </>
+  );
+  return { from, to, fields };
+}
+
 // Admin: find one student by name or enrollment number and see their attendance in every subject.
 function StudentLookup() {
   const { iid } = useCtx();
   const [text, setText] = useState('');
   const [found, setFound] = useState(null);
   const [student, setStudent] = useState(null);
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
+  const { from, to, fields } = useRange();
   const search = useAction();
   const report = useAsync(async () => {
     if (!student) return null;
@@ -258,7 +276,8 @@ function StudentLookup() {
   };
   const rows = Object.entries(attendanceBySubject(
     (report.data?.docs ?? []).map((d) => ({ ...d, records: Object.fromEntries(Object.entries(d.records ?? {}).filter(([k]) => keyInRange(k, from, to))) })),
-  )).map(([id, t]) => ({ id, subject: report.data.subjects[id]?.name ?? id, ...t }));
+  )).filter(([, t]) => t.present + t.absent + t.leave > 0) // a subject with nothing in the range is not "0 attended"
+    .map(([id, t]) => ({ id, subject: report.data.subjects[id]?.name ?? id, ...t }));
   const overall = percent(rows.reduce((n, r) => n + r.present, 0), rows.reduce((n, r) => n + r.absent, 0));
 
   return (
@@ -280,14 +299,13 @@ function StudentLookup() {
               <strong>{student.name}</strong> <span className="muted">{student.enrollmentNumber}</span>
               <div className="text-4xl leading-[1.1] font-semibold tracking-[-1px] tabular-nums">{overall === null ? '—' : `${overall}%`}</div><div className="mt-2 text-xs font-medium text-muted">Overall attendance</div>
             </div>
-            <Input label="From" type="date" value={from} onChange={setFrom} />
-            <Input label="To" type="date" value={to} onChange={setTo} />
+            {fields}
             <Button onClick={() => setStudent(null)}>Change student</Button>
           </div>
           {report.loading ? <Loading /> : (
             <Table
               rows={rows}
-              empty="No attendance recorded for this student yet."
+              empty="No attendance recorded for this student in this time range."
               columns={[
                 { key: 'subject', label: 'Subject' }, { key: 'present', label: 'Present' }, { key: 'absent', label: 'Absent' }, { key: 'leave', label: 'Leave' },
                 { key: 'percent', label: '%', render: (r) => (r.percent === null ? '—' : <Badge kind={r.percent < 75 ? 'bad' : 'ok'}>{r.percent}%</Badge>) },
@@ -304,8 +322,7 @@ function StudentLookup() {
 function Reports() {
   const { iid } = useCtx();
   const [assignmentId, setAssignmentId] = useState('');
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
+  const { from, to, fields } = useRange();
   const [find, setFind] = useState('');
   const [lowOnly, setLowOnly] = useState(false);
   const assignments = useAsync(() => list(tcol(iid, 'teachingAssignments')), [iid]);
@@ -321,6 +338,7 @@ function Reports() {
 
   const inRange = (k) => keyInRange(k, from, to);
   const rows = (report.data?.enrollments ?? [])
+    .filter((e) => e.status !== 'WITHDRAWN')
     .map((e) => {
       const d = report.data.docs[e.studentId];
       const filtered = { ...d, records: Object.fromEntries(Object.entries(d?.records ?? {}).filter(([k]) => inRange(k))) };
@@ -341,8 +359,7 @@ function Reports() {
       <div className="row mb-3">
         <Select label="Class (subject and section)" value={assignmentId} onChange={setAssignmentId}
           options={(assignments.data ?? []).map((a) => ({ value: a.id, label: `${a.subjectName} — ${a.facultyName}${a.active ? '' : ' (ended)'}` }))} />
-        <Input label="From" type="date" value={from} onChange={setFrom} />
-        <Input label="To" type="date" value={to} onChange={setTo} />
+        {fields}
         <Input label="Find student" value={find} onChange={setFind} />
         <Button onClick={() => setLowOnly(!lowOnly)} aria-pressed={lowOnly} variant={lowOnly ? 'primary' : undefined}>Under {MIN_ATTENDANCE}% only</Button>
         <Button onClick={csv} disabled={!rows.length}>Export CSV</Button>

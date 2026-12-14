@@ -3,7 +3,7 @@ import { addDoc, deleteDoc, getDoc, query, serverTimestamp, setDoc, where } from
 import { useCtx } from '../../app/AuthProvider';
 import { ROLES, isAdminRole, tcol, tdoc } from '../../lib/tenant';
 import { currentEnrollment, taskState, validLink } from '../../lib/calc';
-import { byId, list } from '../../lib/data';
+import { byId, list, openClasses } from '../../lib/data';
 import { Alert, Badge, Button, Input, Loading, Modal, PageHeader, Select, Table, Textarea, useAction, useAsync, useConfirm, useForm } from '../../components/ui';
 
 const STATE = { submitted: ['ok', 'Handed in'], overdue: ['bad', 'Overdue'], open: ['warn', 'Open'] };
@@ -128,9 +128,12 @@ function StaffTasks() {
 
 function NewTask({ admin, onClose }) {
   const { iid, profile, today } = useCtx();
-  const classes = useAsync(() => list(admin
-    ? query(tcol(iid, 'teachingAssignments'), where('active', '==', true))
-    : query(tcol(iid, 'teachingAssignments'), where('facultyId', '==', profile.facultyId), where('active', '==', true))), [iid]);
+  const classes = useAsync(async () => {
+    const rows = await list(admin
+      ? query(tcol(iid, 'teachingAssignments'), where('active', '==', true))
+      : query(tcol(iid, 'teachingAssignments'), where('facultyId', '==', profile.facultyId), where('active', '==', true)));
+    return openClasses(iid, rows.filter((a) => !a.teacherInactive), today());
+  }, [iid]);
   const { values, bind } = useForm({ assignmentId: '', title: '', details: '', dueDate: '', linkUrl: '' });
   const { busy, error, run } = useAction();
   const submit = (e) => {

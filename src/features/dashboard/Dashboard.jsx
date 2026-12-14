@@ -4,7 +4,7 @@ import { doc, getAggregateFromServer, getCountFromServer, getDoc, limit, orderBy
 import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { tcol, isAdminRole, ROLES } from '../../lib/tenant';
-import { MIN_ATTENDANCE, attendanceAdvice, attendanceBySubject, attendanceStreak, percent } from '../../lib/calc';
+import { dayBefore, isOpen, MIN_ATTENDANCE, attendanceAdvice, attendanceBySubject, attendanceStreak, percent } from '../../lib/calc';
 import { byId, list } from '../../lib/data';
 import { Alert, Badge, Loading, PageHeader, useAsync, agendaDate, agendaList } from '../../components/ui';
 import { Bars, Mascot, Ring, greeting } from '../../components/widgets';
@@ -14,7 +14,6 @@ import { UpcomingEvents } from '../calendar/Calendar';
 
 const count = async (q) => (await getCountFromServer(q)).data().count;
 
-const dayBefore = (date, n) => new Date(Date.parse(`${date}T00:00:00Z`) - n * 864e5).toISOString().slice(0, 10);
 
 // Attendance for the last 7 days (one aggregate read per day, not one read per register) and what needs an admin's decision.
 function AdminOverview() {
@@ -64,8 +63,9 @@ function AdminStats() {
     const [students, faculty, departments, courses, pending] = await Promise.all([
       count(query(tcol(iid, 'students'), where('status', '==', 'ACTIVE'))),
       count(query(tcol(iid, 'faculty'), where('status', '==', 'ACTIVE'))),
-      count(tcol(iid, 'departments')),
-      count(tcol(iid, 'courses')),
+      // All minus inactive, not "== ACTIVE": a record without a status counts as active.
+      Promise.all([count(tcol(iid, 'departments')), count(query(tcol(iid, 'departments'), where('status', '==', 'INACTIVE')))]).then(([all, off]) => all - off),
+      Promise.all([count(tcol(iid, 'courses')), count(query(tcol(iid, 'courses'), where('status', '==', 'INACTIVE')))]).then(([all, off]) => all - off),
       has('requests') ? count(query(tcol(iid, 'requests'), where('status', '==', 'PENDING'))) : 0,
     ]);
     return { students, faculty, departments, courses, pending };
@@ -227,7 +227,8 @@ function FacultySummary() {
       has('attendance') ? list(query(tcol(iid, 'classSessions'), where('facultyId', '==', profile.facultyId), where('date', '>=', from))).catch((e) => e) : [],
     ]);
     const S = byId(sections), C = byId(courses), D = byId(departments), Y = byId(years), M = byId(semesters);
-    const classes = assigned.map((a) => {
+    const refs = { departments: D, courses: C, academicYears: Y, semesters: M };
+    const classes = assigned.filter((a) => isOpen(a, refs, today())).map((a) => {
       const s = S[a.sectionId];
       const course = C[s?.courseId];
       const where = [D[course?.departmentId]?.name, course?.name, Y[s?.academicYearId]?.label, M[s?.semesterId]?.name].filter(Boolean);

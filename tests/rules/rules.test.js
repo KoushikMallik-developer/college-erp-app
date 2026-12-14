@@ -1130,3 +1130,34 @@ describe('assignments and submissions', () => {
     await assertFails(getDoc(sref('stu2')));
   });
 });
+
+describe('deleting a person', () => {
+  it('a student goes only together with their enrollment number, and only an admin can do it', async () => {
+    const both = (uid) => {
+      const db = as(uid);
+      const batch = writeBatch(db);
+      batch.delete(doc(db, ...P('c1', 'students', 's1')));
+      batch.delete(doc(db, ...P('c1', 'enrollmentNumberIndex', 'A1')));
+      return batch.commit();
+    };
+    await assertFails(deleteDoc(doc(as('ca1'), ...P('c1', 'students', 's1'))));
+    await assertFails(deleteDoc(doc(as('ca1'), ...P('c1', 'enrollmentNumberIndex', 'A1'))));
+    await assertFails(both('fac1'));
+    await assertSucceeds(both('ca1'));
+  });
+
+  it('only an admin deletes a faculty member', async () => {
+    await assertFails(deleteDoc(doc(as('fac1'), ...P('c1', 'faculty', 'f1'))));
+    await assertSucceeds(deleteDoc(doc(as('ca1'), ...P('c1', 'faculty', 'f1'))));
+  });
+});
+
+describe('teacher name on posted assignments', () => {
+  it('an admin may change only the copied name; a teacher may not change it', async () => {
+    await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), ...P('c1', 'tasks', 'tName')), { title: 'T', facultyId: 'f1', facultyName: 'F1' }));
+    const ref = (uid) => doc(as(uid), ...P('c1', 'tasks', 'tName'));
+    await assertFails(updateDoc(ref('fac1'), { facultyName: 'x' }));
+    await assertFails(updateDoc(ref('ca1'), { facultyName: 'x', title: 'y' }));
+    await assertSucceeds(updateDoc(ref('ca1'), { facultyName: 'No teacher' }));
+  });
+});
