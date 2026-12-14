@@ -5,7 +5,7 @@ import { useCtx } from '../../app/AuthProvider';
 import { tcol, tdoc, isAdminRole, ROLES } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
 import { addDays, enrollmentKey, overdueDays } from '../../lib/calc';
-import { createAuthUser, list, sendSetPasswordEmail } from '../../lib/data';
+import { createAuthUser, list, sendSetPasswordEmail, withCurrentNames } from '../../lib/data';
 import { Alert, Badge, Button, Input, Loading, Modal, PageHeader, Select, Table, Tabs, Textarea, toOptions, useAction, useAsync, useConfirm, useForm } from '../../components/ui';
 
 const MAX_LOANS = 3; // active loans per student
@@ -316,7 +316,8 @@ function dueBadge(loan, today) {
 function MyLoans() {
   const { iid, profile, today } = useCtx();
   const { data, loading, error } = useAsync(
-    () => list(query(tcol(iid, 'loans'), where('studentId', '==', profile.studentId), orderBy('issuedAt', 'desc'), limit(50))), [iid],
+    async () => withCurrentNames(iid, await list(query(tcol(iid, 'loans'), where('studentId', '==', profile.studentId), orderBy('issuedAt', 'desc'), limit(50))),
+      'books', 'bookId', 'bookTitle', 'title'), [iid],
   );
   if (loading) return <Loading />;
   return (
@@ -341,7 +342,11 @@ function Loans({ libraryId, writable }) {
   const { iid, uid, today } = useCtx();
   const [issuing, setIssuing] = useState(false);
   const { data, loading, error, reload } = useAsync(
-    () => list(query(tcol(iid, 'loans'), where('libraryId', '==', libraryId), where('status', '==', 'ACTIVE'), orderBy('issuedAt', 'desc'), limit(100))), [iid, libraryId],
+    async () => {
+      const loans = await list(query(tcol(iid, 'loans'), where('libraryId', '==', libraryId), where('status', '==', 'ACTIVE'), orderBy('issuedAt', 'desc'), limit(100)));
+      const titled = await withCurrentNames(iid, loans, 'books', 'bookId', 'bookTitle', 'title');
+      return withCurrentNames(iid, titled, 'students', 'studentId', 'studentName');
+    }, [iid, libraryId],
   );
   const action = useAction();
   const confirm = useConfirm();

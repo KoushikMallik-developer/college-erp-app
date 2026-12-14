@@ -23,24 +23,65 @@ export async function openClasses(iid, classes, today) {
 }
 export const chunk = (arr, n) => Array.from({ length: Math.ceil(arr.length / n) }, (_, i) => arr.slice(i * n, i * n + n));
 
+async function updateInParts(iid, collectionName, rows, fields, size = 100) {
+  for (const part of chunk(rows, size)) {
+    const batch = writeBatch(db);
+    part.forEach((r) => batch.update(tdoc(iid, collectionName, r.id), { ...fields, updatedAt: serverTimestamp() }));
+    await batch.commit();
+  }
+}
+// A slot write costs 3 rule lookups and one batch allows about 20, so a few at a time.
+const SLOTS_PER_BATCH = 5;
+
+// Classes, periods, coming substitute days, posted assignments and draft exam papers keep their own copy of the
+// subject's name. Published papers and results stay as they were issued. Only stale copies are written.
+export async function setSubjectNameOnClasses(iid, subjectId, name, today) {
+  const where_ = (collectionName, field, value) => list(query(tcol(iid, collectionName), where(field, '==', value)));
+  const [assignments, slots, papers, drafts, covers] = await Promise.all([
+    where_('teachingAssignments', 'subjectId', subjectId), where_('timetableSlots', 'subjectId', subjectId),
+    where_('examSubjects', 'subjectId', subjectId), where_('exams', 'status', 'DRAFT'),
+    list(query(tcol(iid, 'timetableChanges'), where('date', '>=', today)))]);
+  const tasks = (await Promise.all(assignments.map((a) => where_('tasks', 'assignmentId', a.id)))).flat();
+  const write = (collectionName, rows, size) => updateInParts(iid, collectionName, rows.filter((r) => r.subjectName !== name), { subjectName: name }, size);
+  await write('timetableSlots', slots, SLOTS_PER_BATCH);
+  await write('timetableChanges', covers.filter((c) => slots.some((s) => s.id === c.slotId)));
+  await write('examSubjects', papers.filter((p) => drafts.some((e) => e.id === p.examId)));
+  await write('tasks', tasks);
+  await write('teachingAssignments', assignments);
+}
+
+// Names are remembered for 10 minutes: these screens reload whenever the college changes, and the free plan counts every read.
+const NAME_MS = 10 * 60_000;
+const nameCache = new Map();
+function currentName(iid, collectionName, id, field) {
+  const key = `${iid}/${collectionName}/${id}`;
+  let hit = nameCache.get(key);
+  if (!hit || Date.now() - hit.at >= NAME_MS) {
+    // A refused read (a librarian, once their library is turned off) must not lose the list: the written name stays.
+    hit = { at: Date.now(), name: getDoc(tdoc(iid, collectionName, id)).then((d) => d.data()?.[field], () => undefined) };
+    nameCache.set(key, hit);
+  }
+  return hit.name;
+}
+
+// Requests, loans and fee entries keep the name as it was when written. Screens show today's,
+// and fall back to the written one when the record is gone or cannot be read.
+export async function withCurrentNames(iid, rows, collectionName, idField, nameField, sourceField = 'name') {
+  const ids = [...new Set(rows.map((r) => r[idField]).filter(Boolean))];
+  const names = new Map(await Promise.all(ids.map(async (id) => [id, await currentName(iid, collectionName, id, sourceField)])));
+  return rows.map((r) => (names.get(r[idField]) ? { ...r, [nameField]: names.get(r[idField]) } : r));
+}
+
 // Classes, timetable periods and posted assignments keep their own copy of the teacher's name, and students read those, not the profile.
 // An inactive teacher shows as "No teacher" there; facultyId stays, so reactivating or "Replace teacher" still works.
 export async function setTeacherOnClasses(iid, facultyId, name, inactive, today) {
   const mine = (collectionName, field = 'facultyId') => list(query(tcol(iid, collectionName), where(field, '==', facultyId)));
   const [assignments, slots, covers, tasks] = await Promise.all([mine('teachingAssignments'), mine('timetableSlots'), mine('timetableChanges', 'substituteFacultyId'), mine('tasks')]);
   const shown = inactive ? 'No teacher' : name;
-  const write = async (collectionName, rows, fields, size) => {
-    for (const part of chunk(rows, size)) {
-      const batch = writeBatch(db);
-      part.forEach((r) => batch.update(tdoc(iid, collectionName, r.id), { ...fields, updatedAt: serverTimestamp() }));
-      await batch.commit();
-    }
-  };
-  // A slot write costs 3 rule lookups and one batch allows about 20, so a few at a time.
-  await write('timetableSlots', slots, { facultyName: shown }, 5);
-  await write('timetableChanges', covers.filter((c) => c.date >= today), { substituteFacultyName: shown }, 100);
-  await write('tasks', tasks, { facultyName: shown }, 100);
-  await write('teachingAssignments', assignments, { facultyName: shown, teacherInactive: inactive }, 100);
+  await updateInParts(iid, 'timetableSlots', slots, { facultyName: shown }, SLOTS_PER_BATCH);
+  await updateInParts(iid, 'timetableChanges', covers.filter((c) => c.date >= today), { substituteFacultyName: shown });
+  await updateInParts(iid, 'tasks', tasks, { facultyName: shown });
+  await updateInParts(iid, 'teachingAssignments', assignments, { facultyName: shown, teacherInactive: inactive });
 }
 
 // Creates the Auth account with a random password nobody sees; the person sets their own

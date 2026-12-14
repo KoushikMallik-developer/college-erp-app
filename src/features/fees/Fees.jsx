@@ -5,7 +5,7 @@ import { useCtx } from '../../app/AuthProvider';
 import { isAdminRole, tcol } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
 import { feeBalance, feeDebtors, toCsv, validAmount } from '../../lib/calc';
-import { list } from '../../lib/data';
+import { list, withCurrentNames } from '../../lib/data';
 import { searchPeople } from '../../components/SearchPalette';
 import { Alert, Badge, Button, Input, Loading, Modal, PageHeader, Table, downloadCsv, linkBtn, linkList, useAction, useAsync, useForm } from '../../components/ui';
 
@@ -70,7 +70,7 @@ function AdminFees() {
     if (text.trim()) search.run(async () => { setStudent(null); setFound((await searchPeople(iid, text, true)).students); });
   };
   // Reads every entry once, on request: the cost grows with the ledger, so it is not loaded with the page.
-  const loadOwing = () => everyone.run(async () => setOwing(feeDebtors(await list(tcol(iid, 'fees')))));
+  const loadOwing = () => everyone.run(async () => setOwing(await withCurrentNames(iid, feeDebtors(await list(tcol(iid, 'fees'))), 'students', 'studentId', 'studentName')));
 
   return (
     <>

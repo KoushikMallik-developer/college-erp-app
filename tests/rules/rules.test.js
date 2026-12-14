@@ -1159,5 +1159,7 @@ describe('teacher name on posted assignments', () => {
     await assertFails(updateDoc(ref('fac1'), { facultyName: 'x' }));
     await assertFails(updateDoc(ref('ca1'), { facultyName: 'x', title: 'y' }));
     await assertSucceeds(updateDoc(ref('ca1'), { facultyName: 'No teacher' }));
+    await assertSucceeds(updateDoc(ref('ca1'), { subjectName: 'Renamed' }));
+    await assertFails(updateDoc(ref('fac1'), { subjectName: 'x' }));
   });
 });

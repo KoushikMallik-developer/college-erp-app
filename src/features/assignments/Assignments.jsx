@@ -178,7 +178,9 @@ function Submissions({ task, onClose }) {
       list(query(tcol(iid, 'enrollments'), where('sectionId', '==', task.sectionId), where('semesterId', '==', task.semesterId))),
     ]);
     const done = new Set(subs.map((s) => s.studentId));
-    return { subs, missing: roster.filter((e) => e.status === 'ACTIVE' && !done.has(e.studentId)) };
+    // The hand-in keeps the name of that day; the class list has today's.
+    const names = new Map(roster.map((e) => [e.studentId, e.studentName]));
+    return { subs: subs.map((s) => ({ ...s, studentName: names.get(s.studentId) ?? s.studentName })), missing: roster.filter((e) => e.status === 'ACTIVE' && !done.has(e.studentId)) };
   }, [task.id]);
   return (
     <Modal title={task.title} onClose={onClose}>

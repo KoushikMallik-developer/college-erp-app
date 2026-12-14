@@ -428,8 +428,8 @@ service cloud.firestore {
         allow create: if validTask() && (isAdmin(iid)
           || (ownsTask(request.resource.data) && assignment(request.resource.data.assignmentId).facultyId == me().facultyId
               && assignment(request.resource.data.assignmentId).active == true));
-        // Only the copied teacher name ever changes (admin, when a teacher is renamed or deactivated), so validTask() still holds.
-        allow update: if isAdmin(iid) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['facultyName', 'updatedAt']);
+        // Only the copied names ever change (admin: subject or teacher renamed, teacher deactivated), so validTask() still holds.
+        allow update: if isAdmin(iid) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['facultyName', 'subjectName', 'updatedAt']);
         allow delete: if isAdmin(iid) || ownsTask(resource.data);
       }
 

@@ -4,7 +4,7 @@ import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { tcol, tdoc } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
-import { byId, list, openFilter } from '../../lib/data';
+import { byId, list, openFilter, setSubjectNameOnClasses } from '../../lib/data';
 import { Alert, Badge, Button, Loading, Modal, PageHeader, Select, Table, Tabs, toOptions, useAction, useAsync, useForm, useConfirm } from '../../components/ui';
 import CrudPage from './CrudPage';
 
@@ -33,6 +33,7 @@ const CONFIGS = {
   subjects: {
     collection: 'subjects', singular: 'subject', columns: ['name', 'code', 'courseId', 'semesterNumber', 'maxMarks', 'passMarks'],
     usedBy: [['teachingAssignments', 'subjectId'], ['examSubjects', 'subjectId']],
+    onSaved: (iid, id, data, today) => setSubjectNameOnClasses(iid, id, data.name, today),
     fields: [
       { name: 'name', label: 'Name' }, { name: 'code', label: 'Code' },
       { name: 'courseId', label: 'Course', ref: ref('courses') },

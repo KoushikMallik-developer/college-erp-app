@@ -9,7 +9,8 @@ import { Alert, Button, Input, Loading, Modal, Select, Table, useAction, useAsyn
 
 // config: { collection, singular, fields: [{ name, label, type?, ref?, options?, required?, hint? }], columns: [name...],
 //   usedBy: [[collection, field]] - a record that any of these point at cannot be deleted,
-//   copiedTo?: { collection, by, fields } - records holding their own copy of these fields, updated with this one }
+//   copiedTo?: { collection, by, fields } - records holding their own copy of these fields, updated with this one,
+//   onSaved?: (iid, id, data, today) - runs after an edit, for copies that need more than copiedTo }
 export default function CrudPage({ config }) {
   const { iid, today, has } = useCtx();
   const [editing, setEditing] = useState(null);
@@ -83,7 +84,7 @@ export default function CrudPage({ config }) {
 }
 
 function RecordForm({ config, record, lookups, open, onClose }) {
-  const { iid } = useCtx();
+  const { iid, today } = useCtx();
   const initial = Object.fromEntries(config.fields.map((f) => [f.name, record[f.name] ?? f.default ?? '']));
   const { values, bind } = useForm(initial);
   const { busy, error, run } = useAction();
@@ -115,6 +116,8 @@ function RecordForm({ config, record, lookups, open, onClose }) {
           }
         }
         await batch.commit();
+        // On every save, not only on a change, so saving again repairs copies that are already stale.
+        await config.onSaved?.(iid, record.id, data, today());
       }
       onClose(true);
     });

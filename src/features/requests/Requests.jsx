@@ -3,7 +3,7 @@ import { addDoc, getDoc, limit, orderBy, query, serverTimestamp, updateDoc, wher
 import { useCtx } from '../../app/AuthProvider';
 import { tcol, tdoc, isAdminRole, ROLES } from '../../lib/tenant';
 import { leaveOverlaps, toCsv } from '../../lib/calc';
-import { list } from '../../lib/data';
+import { list, withCurrentNames } from '../../lib/data';
 import { Alert, Badge, Button, Input, Loading, Modal, PageHeader, Table, Tabs, Textarea, downloadCsv, useAction, useAsync, useConfirm, useForm } from '../../components/ui';
 
 const KIND = { LEAVE: 'Leave', GRIEVANCE: 'Concern' };
@@ -118,8 +118,12 @@ function Inbox() {
   const [tab, setTab] = useState('PENDING');
   const [open, setOpen] = useState(null);
   const { data, loading, error, reload } = useAsync(
-    () => list(query(tcol(iid, 'requests'),
-      ...(tab === 'PENDING' ? [where('status', '==', 'PENDING')] : []), orderBy('createdAt', 'desc'), limit(50))),
+    async () => {
+      const rows = await list(query(tcol(iid, 'requests'),
+        ...(tab === 'PENDING' ? [where('status', '==', 'PENDING')] : []), orderBy('createdAt', 'desc'), limit(50)));
+      const named = await withCurrentNames(iid, rows, 'students', 'studentId', 'studentName');
+      return withCurrentNames(iid, named, 'faculty', 'facultyId', 'facultyName');
+    },
     [iid, tab],
   );
   return (
