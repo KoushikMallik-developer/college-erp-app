@@ -132,7 +132,7 @@ function Assignments() {
           { key: 'subject', label: 'Subject', render: (a) => data.S[a.subjectId]?.name ?? a.subjectName ?? '—' },
           { key: 'section', label: 'Section', render: (a) => data.SE[a.sectionId]?.name ?? '—' },
           { key: 'facultyName', label: 'Teacher' },
-          { key: 'active', label: 'Status', render: (a) => <Badge kind={a.active ? 'ok' : ''}>{a.active ? 'Active' : 'Replaced / ended'}</Badge> },
+          { key: 'active', label: 'Status', render: (a) => (!a.active ? <Badge>Replaced / ended</Badge> : a.teacherInactive ? <Badge kind="warn">Needs a teacher</Badge> : <Badge kind="ok">Active</Badge>) },
         ]}
         actions={(a) => a.active && (
           <>

@@ -84,8 +84,10 @@ export function EditFaculty({ f, onClose }) {
     e.preventDefault();
     run(async () => {
       const name = values.name.trim();
-      // An inactive teacher's classes say "No teacher"; reactivating writes the new name there.
-      if (name !== f.name && f.status === 'ACTIVE') await setTeacherOnClasses(iid, f.id, name, false, today());
+      // On every save, not only on a rename, so saving repairs classes still showing a teacher who is inactive.
+      // Read the status now: someone may have deactivated this teacher while the form was open.
+      const status = (await getDoc(tdoc(iid, 'faculty', f.id))).data()?.status;
+      await setTeacherOnClasses(iid, f.id, name, status === 'INACTIVE', today());
       const batch = writeBatch(db);
       batch.update(tdoc(iid, 'faculty', f.id), { ...values, name, updatedAt: serverTimestamp() });
       if (name !== f.name && f.uid) {
