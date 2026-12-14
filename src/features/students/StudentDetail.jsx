@@ -5,7 +5,7 @@ import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { tcol, tdoc } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
-import { byId, createAuthUser, list, sendSetPasswordEmail } from '../../lib/data';
+import { byId, createAuthUser, list, openFilter, sendSetPasswordEmail } from '../../lib/data';
 import FilePanel from '../../components/FilePanel';
 import ReportCard from './ReportCard';
 import { Alert, Badge, Button, Facts, Input, Loading, Modal, PageHeader, Select, Table, Tabs, toOptions, useAction, useAsync, useConfirm, useForm } from '../../components/ui';
@@ -186,14 +186,15 @@ function EditStudent({ s, onClose }) {
 }
 
 function Enrollments({ s }) {
-  const { iid } = useCtx();
+  const { iid, today } = useCtx();
   const { data, loading, error, reload } = useAsync(async () => {
-    const [enrollments, semesters, sections] = await Promise.all([
+    const [open, enrollments, semesters, sections] = await Promise.all([
+      openFilter(iid, today()),
       list(query(tcol(iid, 'enrollments'), where('studentId', '==', s.id))),
       list(tcol(iid, 'semesters')),
       list(tcol(iid, 'sections')),
     ]);
-    return { enrollments, semesters, sections, SE: byId(sections) };
+    return { open, enrollments, semesters, sections, SE: byId(sections) };
   }, [iid, s.id]);
   const [enrolling, setEnrolling] = useState(false);
   const { busy, error: err, run } = useAction();
@@ -257,9 +258,9 @@ function EnrollModal({ s, data, onClose }) {
       <form onSubmit={submit}>
         <Alert kind="error">{error}</Alert>
         <div className="form-grid">
-          <Select label="Semester" required options={toOptions(data.semesters)} value={values.semesterId}
+          <Select label="Semester" required options={toOptions(data.semesters.filter(data.open))} value={values.semesterId}
             onChange={(v) => set((st) => ({ ...st, semesterId: v, sectionId: '' }))} />
-          <Select label="Section" required options={toOptions(data.sections.filter((x) => x.semesterId === values.semesterId))} {...bind('sectionId')} />
+          <Select label="Section" required options={toOptions(data.sections.filter((x) => x.semesterId === values.semesterId && data.open(x)))} {...bind('sectionId')} />
         </div>
         <div className="row">
           <Button onClick={() => onClose(false)}>Cancel</Button>

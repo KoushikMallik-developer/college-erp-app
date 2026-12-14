@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { splitPromotion, addDays, overdueDays, toCsv, csvEscape, leaveOverlaps, parseCsv, applyChanges, attendanceAdvice, validLink, taskState, feeBalance, feeDebtors, validAmount, docRows, cgpa, DEFAULT_SCALE, gpa, parseGradeScale, scaleOf, classAlerts, classNow, defaultPeriod, periodChoices, generateTimetable, nowIn, periodTimes, slotLocks, attendanceBySubject, attendanceEntries, attendanceStreak, checkExam, groupByCost, computeResult, classLine, currentEnrollment, enrollmentKey, percent, planAttendanceWrites, loginEmail, recordKey, roomKey, todayIn, validTimeZone } from '../src/lib/calc';
+import { splitPromotion, addDays, overdueDays, toCsv, csvEscape, leaveOverlaps, parseCsv, applyChanges, attendanceAdvice, validLink, taskState, feeBalance, feeDebtors, validAmount, docRows, cgpa, DEFAULT_SCALE, gpa, parseGradeScale, scaleOf, classAlerts, classNow, defaultPeriod, periodChoices, generateTimetable, nowIn, periodTimes, slotLocks, attendanceBySubject, attendanceEntries, attendanceStreak, checkExam, groupByCost, computeResult, classLine, currentEnrollment, isOpen, enrollmentKey, percent, planAttendanceWrites, loginEmail, recordKey, roomKey, todayIn, validTimeZone } from '../src/lib/calc';
 
 describe('attendance', () => {
   it('excludes leave from the percentage', () => {
@@ -408,4 +408,24 @@ it('takes the enrollment made last as the current one, whatever order they arriv
   expect(currentEnrollment([on('sem1', 100), on('sem3', 300), on('sem2', 200)]).id).toBe('sem3');
   expect(currentEnrollment([on('undated'), on('sem1', 100)]).id).toBe('sem1');
   expect(currentEnrollment([])).toBeUndefined();
+});
+
+it('offers nothing that is inactive, in a finished year, or under either', () => {
+  const refs = {
+    departments: { off: { status: 'INACTIVE' }, on: { status: 'ACTIVE' } },
+    courses: { c: { departmentId: 'on' }, dead: { departmentId: 'off' } },
+    academicYears: {
+      past: { active: false, endDate: '2025-06-30' }, now: { active: true, endDate: '2026-06-30' }, next: { active: false, endDate: '2027-06-30' },
+    },
+    semesters: { old: { courseId: 'c', academicYearId: 'past' }, live: { courseId: 'c', academicYearId: 'now' } },
+  };
+  const open = (d) => isOpen(d, refs, '2026-07-15');
+  expect(open({ semesterId: 'live' })).toBe(true);
+  expect(open({ semesterId: 'old' })).toBe(false); // the section of a past year
+  expect(open({ semesterId: 'live', courseId: 'dead', academicYearId: 'past' })).toBe(true); // stale copies on a section are ignored
+  expect(open({ courseId: 'dead' })).toBe(false); // its department is inactive
+  expect(open({ status: 'INACTIVE' })).toBe(false);
+  expect(open(refs.academicYears.now)).toBe(true); // still current after its end date
+  expect(open(refs.academicYears.next)).toBe(true); // can be set up in advance
+  expect(open({ courseId: 'gone' })).toBe(true); // a broken link hides nothing
 });

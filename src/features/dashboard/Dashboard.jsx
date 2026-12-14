@@ -230,7 +230,7 @@ function FacultySummary() {
     const classes = assigned.map((a) => {
       const s = S[a.sectionId];
       const course = C[s?.courseId];
-      const where = [D[course?.departmentId]?.name, course?.name, Y[s?.academicYearId]?.name, M[s?.semesterId]?.name].filter(Boolean);
+      const where = [D[course?.departmentId]?.name, course?.name, Y[s?.academicYearId]?.label, M[s?.semesterId]?.name].filter(Boolean);
       return { id: a.id, subject: a.subjectName, section: s?.name ?? '—', where: where.join(' · ') };
     }).sort((x, y) => x.subject.localeCompare(y.subject));
     const marks = mine.filter((m) => m.date >= month);

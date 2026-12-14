@@ -6,7 +6,7 @@ import { useCtx } from '../../app/AuthProvider';
 import { tcol, tdoc } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
 import { enrollmentKey, toCsv } from '../../lib/calc';
-import { createAuthUser, list, sendSetPasswordEmail } from '../../lib/data';
+import { createAuthUser, list, openFilter, sendSetPasswordEmail } from '../../lib/data';
 import { usePaged } from '../../lib/paged';
 import { Alert, Badge, Button, Input, Modal, PageHeader, Select, Table, downloadCsv, toOptions, useAction, useAsync, useForm } from '../../components/ui';
 import ImportCsv from '../../components/ImportCsv';
@@ -101,12 +101,15 @@ async function saveStudent({ iid, uid }, values, uids) {
   if (loginUid) await sendSetPasswordEmail(email).catch(() => {});
 }
 
+// The departments and courses a new student can join.
+async function joinable(iid, today) {
+  const [open, departments, courses] = await Promise.all([openFilter(iid, today), list(tcol(iid, 'departments')), list(tcol(iid, 'courses'))]);
+  return { departments: departments.filter(open), courses: courses.filter(open) };
+}
+
 function CreateStudent({ onClose }) {
-  const { iid, uid } = useCtx();
-  const refs = useAsync(async () => ({
-    departments: await list(tcol(iid, 'departments')),
-    courses: await list(tcol(iid, 'courses')),
-  }), [iid]);
+  const { iid, uid, today } = useCtx();
+  const refs = useAsync(() => joinable(iid, today()), [iid]);
   const { values, bind } = useForm({
     enrollmentNumber: '', name: '', email: '', phone: '', admissionDate: '', departmentId: '', courseId: '', login: true,
   });
@@ -148,8 +151,8 @@ function CreateStudent({ onClose }) {
 }
 
 function ImportStudents({ onClose }) {
-  const { iid, uid } = useCtx();
-  const refs = useAsync(async () => ({ departments: await list(tcol(iid, 'departments')), courses: await list(tcol(iid, 'courses')) }), [iid]);
+  const { iid, uid, today } = useCtx();
+  const refs = useAsync(() => joinable(iid, today()), [iid]);
   const { values, bind } = useForm({ departmentId: '', courseId: '', login: true });
   const uids = useRef({});
   return (

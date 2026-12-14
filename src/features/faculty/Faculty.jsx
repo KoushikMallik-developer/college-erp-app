@@ -73,7 +73,7 @@ async function saveFaculty({ iid, uid }, values, uids) {
 
 function CreateFaculty({ onClose }) {
   const { iid, uid } = useCtx();
-  const departments = useAsync(() => list(tcol(iid, 'departments')), [iid]);
+  const departments = useAsync(async () => (await list(tcol(iid, 'departments'))).filter((d) => d.status !== 'INACTIVE'), [iid]);
   const { values, bind } = useForm({ employeeCode: '', name: '', email: '', phone: '', departmentId: '', designation: '' });
   const { busy, error, run } = useAction();
   const uidCache = useRef({});
@@ -110,7 +110,7 @@ function CreateFaculty({ onClose }) {
 
 function ImportFaculty({ onClose }) {
   const { iid, uid } = useCtx();
-  const departments = useAsync(() => list(tcol(iid, 'departments')), [iid]);
+  const departments = useAsync(async () => (await list(tcol(iid, 'departments'))).filter((d) => d.status !== 'INACTIVE'), [iid]);
   const { values, bind } = useForm({ departmentId: '' });
   const uids = useRef({});
   return (

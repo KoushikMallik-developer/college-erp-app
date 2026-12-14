@@ -33,7 +33,7 @@ await put(`institutions/${iid}`, { name: 'Demo College', code: iid, status: 'ACT
 await inst('libraries/lib1', { name: 'Demo library', librarianEmail: 'librarian@demo.test', librarianUid, status: 'ACTIVE', createdAt: Timestamp.now(), updatedAt: Timestamp.now() });
 await inst('departments/d1', { name: 'Science' });
 await inst('courses/c1', { name: 'B.Sc. Mathematics', departmentId: 'd1' });
-await inst('academicYears/y1', { name: '2026-27' });
+await inst('academicYears/y1', { label: '2026-27' });
 await inst('semesters/sem1', { name: 'Semester 1', courseId: 'c1', academicYearId: 'y1', number: 1 });
 await inst('semesters/sem2', { name: 'Semester 2', courseId: 'c1', academicYearId: 'y1', number: 2 });
 await inst('sections/sec3', { name: 'Section C', courseId: 'c1', academicYearId: 'y1', semesterId: 'sem2' });

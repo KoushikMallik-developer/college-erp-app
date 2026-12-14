@@ -5,16 +5,16 @@ import { useCtx } from '../../app/AuthProvider';
 import { tcol, tdoc } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
 import { splitPromotion } from '../../lib/calc';
-import { chunk, list } from '../../lib/data';
+import { chunk, list, openFilter } from '../../lib/data';
 import { Alert, Button, Loading, Modal, Select, useAction, useAsync } from '../../components/ui';
 
 // Year-end move: every active student of one section finishes their semester and is enrolled in another section.
 export default function Promote({ onClose }) {
-  const { iid, uid } = useCtx();
+  const { iid, uid, today } = useCtx();
   const refs = useAsync(async () => {
-    const [sections, semesters] = await Promise.all([list(tcol(iid, 'sections')), list(tcol(iid, 'semesters'))]);
+    const [open, sections, semesters] = await Promise.all([openFilter(iid, today()), list(tcol(iid, 'sections')), list(tcol(iid, 'semesters'))]);
     const sem = Object.fromEntries(semesters.map((s) => [s.id, s]));
-    return { sections: sections.map((s) => ({ ...s, label: `${sem[s.semesterId]?.name ?? '?'} · ${s.name}` })) };
+    return { sections: sections.map((s) => ({ ...s, open: open(s), label: `${sem[s.semesterId]?.name ?? '?'} · ${s.name}` })) };
   }, [iid]);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
@@ -73,7 +73,7 @@ export default function Promote({ onClose }) {
           <p className="muted">Moves every active student of one section into a section of the next semester. Their finished semester is marked completed and keeps its attendance and results.</p>
           <div className="form-grid">
             <Select label="From" options={sections.map((s) => ({ value: s.id, label: s.label }))} value={from} onChange={pick} />
-            <Select label="To" options={sections.filter((s) => s.id !== from).map((s) => ({ value: s.id, label: s.label }))} value={to} onChange={setTo} />
+            <Select label="To" options={sections.filter((s) => s.open && s.id !== from).map((s) => ({ value: s.id, label: s.label }))} value={to} onChange={setTo} />
           </div>
           {from && students && <p>{students.length} active {students.length === 1 ? 'student' : 'students'} will move.</p>}
           <div className="modal-actions">

@@ -38,6 +38,17 @@ export function groupByCost(items, limit) {
   return groups;
 }
 
+// Whether a new record may point at d: false for an inactive department or course, a past academic year that is not
+// current, and anything under one of those. refs: { departments, courses, academicYears, semesters }, each keyed by id.
+export function isOpen(d, refs, today) {
+  if (d.status === 'INACTIVE' || (d.active === false && d.endDate < today)) return false;
+  // A section is judged by its semester alone: its own copies of course and year go stale when the semester is moved.
+  const semester = refs.semesters?.[d.semesterId];
+  if (semester) return isOpen(semester, refs, today);
+  return [['departmentId', 'departments'], ['courseId', 'courses'], ['academicYearId', 'academicYears']]
+    .every(([key, name]) => { const parent = refs[name]?.[d[key]]; return !parent || isOpen(parent, refs, today); });
+}
+
 export const enrollmentKey = (number) => number.trim().toUpperCase();
 export const roomKey = (room) => room.trim().toLowerCase();
 

@@ -4,7 +4,7 @@ import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { tcol, tdoc } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
-import { byId, list } from '../../lib/data';
+import { byId, list, openFilter } from '../../lib/data';
 import { Alert, Badge, Button, Loading, Modal, PageHeader, Select, Table, Tabs, toOptions, useAction, useAsync, useForm, useConfirm } from '../../components/ui';
 import CrudPage from './CrudPage';
 
@@ -14,6 +14,7 @@ const ref = (collection, label = 'name') => ({ collection, label });
 const CONFIGS = {
   departments: {
     collection: 'departments', singular: 'department', columns: ['name', 'code', 'status'],
+    usedBy: [['courses', 'departmentId'], ['faculty', 'departmentId'], ['students', 'departmentId']],
     fields: [
       { name: 'name', label: 'Name' }, { name: 'code', label: 'Code' },
       { name: 'status', label: 'Status', options: STATUS, default: 'ACTIVE' },
@@ -21,6 +22,7 @@ const CONFIGS = {
   },
   courses: {
     collection: 'courses', singular: 'course', columns: ['name', 'code', 'departmentId', 'duration', 'status'],
+    usedBy: [['subjects', 'courseId'], ['semesters', 'courseId'], ['sections', 'courseId'], ['students', 'courseId'], ['enrollments', 'courseId'], ['exams', 'courseId']],
     fields: [
       { name: 'name', label: 'Name' }, { name: 'code', label: 'Code' },
       { name: 'departmentId', label: 'Department', ref: ref('departments') },
@@ -30,6 +32,7 @@ const CONFIGS = {
   },
   subjects: {
     collection: 'subjects', singular: 'subject', columns: ['name', 'code', 'courseId', 'semesterNumber', 'maxMarks', 'passMarks'],
+    usedBy: [['teachingAssignments', 'subjectId'], ['examSubjects', 'subjectId']],
     fields: [
       { name: 'name', label: 'Name' }, { name: 'code', label: 'Code' },
       { name: 'courseId', label: 'Course', ref: ref('courses') },
@@ -40,14 +43,17 @@ const CONFIGS = {
   },
   academicYears: {
     collection: 'academicYears', singular: 'academic year', orderBy: 'label', columns: ['label', 'startDate', 'endDate', 'active'],
+    usedBy: [['semesters', 'academicYearId'], ['sections', 'academicYearId'], ['enrollments', 'academicYearId'], ['teachingAssignments', 'academicYearId'], ['exams', 'academicYearId']],
     fields: [
       { name: 'label', label: 'Label', hint: 'e.g. 2026-27' },
       { name: 'startDate', label: 'Start date', type: 'date' }, { name: 'endDate', label: 'End date', type: 'date' },
-      { name: 'active', label: 'Current year', type: 'bool' },
+      { name: 'active', label: 'Current year', type: 'bool', default: false },
     ],
   },
   semesters: {
     collection: 'semesters', singular: 'semester', columns: ['name', 'courseId', 'academicYearId', 'number', 'startDate', 'endDate'],
+    usedBy: [['sections', 'semesterId'], ['enrollments', 'semesterId'], ['teachingAssignments', 'semesterId'], ['exams', 'semesterId']],
+    copiedTo: { collection: 'sections', by: 'semesterId', fields: ['courseId', 'academicYearId'] },
     fields: [
       { name: 'name', label: 'Name', hint: 'e.g. BSc Sem 1 2026-27' },
       { name: 'courseId', label: 'Course', ref: ref('courses') },
@@ -58,6 +64,7 @@ const CONFIGS = {
   },
   sections: {
     collection: 'sections', singular: 'section', columns: ['name', 'semesterId', 'room'],
+    usedBy: [['enrollments', 'sectionId'], ['teachingAssignments', 'sectionId'], ['timetableSlots', 'sectionId']],
     fields: [
       { name: 'name', label: 'Section name', hint: 'e.g. Sem 1 - A' },
       { name: 'semesterId', label: 'Semester', ref: { collection: 'semesters', label: 'name' }, copy: { courseId: 'courseId', academicYearId: 'academicYearId' } },
@@ -85,16 +92,17 @@ export default function Academics() {
 // A teacher is never edited on an assignment: a replacement creates a new one and deactivates the old one,
 // so the old teacher loses write access and the new teacher gets their own attendance documents.
 function Assignments() {
-  const { iid, uid } = useCtx();
+  const { iid, uid, today } = useCtx();
   const [mode, setMode] = useState(null); // { replace?: assignment }
   const { data, loading, error, reload } = useAsync(async () => {
-    const [assignments, faculty, subjects, sections] = await Promise.all([
+    const [open, assignments, faculty, subjects, sections] = await Promise.all([
+      openFilter(iid, today()),
       list(query(tcol(iid, 'teachingAssignments'), orderBy('createdAt', 'desc'))),
       list(query(tcol(iid, 'faculty'), where('status', '==', 'ACTIVE'))),
       list(tcol(iid, 'subjects')),
       list(tcol(iid, 'sections')),
     ]);
-    return { assignments, faculty, subjects, sections, S: byId(subjects), SE: byId(sections) };
+    return { open, assignments, faculty, subjects, sections, S: byId(subjects), SE: byId(sections) };
   }, [iid]);
   const action = useAction();
   const confirm = useConfirm();
@@ -196,8 +204,8 @@ function AssignForm({ data, replace, onClose }) {
         {replace && <Alert kind="info">The current teacher loses write access to this class straight away. The new teacher starts with an empty register; earlier attendance stays with the old assignment. This class's timetable slots move to the new teacher.</Alert>}
         <div className="form-grid">
           <Select label="Teacher" required options={toOptions(data.faculty)} {...bind('facultyId')} />
-          <Select label="Subject" required disabled={!!replace} options={toOptions(data.subjects)} {...bind('subjectId')} />
-          <Select label="Section" required disabled={!!replace} options={toOptions(data.sections)} {...bind('sectionId')} />
+          <Select label="Subject" required disabled={!!replace} options={toOptions(data.subjects.filter((x) => data.open(x) || x.id === replace?.subjectId))} {...bind('subjectId')} />
+          <Select label="Section" required disabled={!!replace} options={toOptions(data.sections.filter((x) => data.open(x) || x.id === replace?.sectionId))} {...bind('sectionId')} />
         </div>
         <div className="row mt-3">
           <Button variant="primary" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save'}</Button>

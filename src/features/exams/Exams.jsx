@@ -5,7 +5,7 @@ import { useCtx } from '../../app/AuthProvider';
 import { ROLES, isWardRole, tcol, tdoc } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
 import { cgpa, checkExam, computeResult, gpa, scaleOf, toCsv } from '../../lib/calc';
-import { byId, chunk, list } from '../../lib/data';
+import { byId, chunk, list, openFilter } from '../../lib/data';
 import ExamSchedule, { paperTime } from './ExamSchedule';
 import { Alert, Badge, Button, Input, Loading, Modal, PageHeader, Select, Table, Textarea, toOptions, downloadCsv, useAction, useAsync, useConfirm, useForm } from '../../components/ui';
 
@@ -48,8 +48,11 @@ function AdminExams() {
 }
 
 function CreateExam({ onClose }) {
-  const { iid } = useCtx();
-  const semesters = useAsync(() => list(tcol(iid, 'semesters')), [iid]);
+  const { iid, today } = useCtx();
+  const semesters = useAsync(async () => {
+    const [open, rows] = await Promise.all([openFilter(iid, today()), list(tcol(iid, 'semesters'))]);
+    return rows.filter(open);
+  }, [iid]);
   const { values, bind } = useForm({ name: '', type: '', semesterId: '', startDate: '', endDate: '' });
   const { busy, error, run } = useAction();
   const submit = (e) => {
