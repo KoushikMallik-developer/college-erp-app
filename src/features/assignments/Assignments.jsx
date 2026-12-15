@@ -132,7 +132,7 @@ function NewTask({ admin, onClose }) {
     const rows = await list(admin
       ? query(tcol(iid, 'teachingAssignments'), where('active', '==', true))
       : query(tcol(iid, 'teachingAssignments'), where('facultyId', '==', profile.facultyId), where('active', '==', true)));
-    return openClasses(iid, rows.filter((a) => !a.teacherInactive), today());
+    return openClasses(iid, rows.filter((a) => !a.teacherInactive));
   }, [iid]);
   const { values, bind } = useForm({ assignmentId: '', title: '', details: '', dueDate: '', linkUrl: '' });
   const { busy, error, run } = useAction();

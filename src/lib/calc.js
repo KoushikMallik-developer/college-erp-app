@@ -38,15 +38,24 @@ export function groupByCost(items, limit) {
   return groups;
 }
 
-// Whether a new record may point at d: false for an inactive department or course, a past academic year that is not
-// current, and anything under one of those. refs: { departments, courses, academicYears, semesters }, each keyed by id.
-export function isOpen(d, refs, today) {
-  if (d.status === 'INACTIVE' || (d.active === false && d.endDate < today)) return false;
-  // A section is judged by its semester alone: its own copies of course and year go stale when the semester is moved.
+// Whether a new record may point at d: false for an inactive course or department, and anything under one of those.
+// refs: { courses, departments, semesters }, each keyed by id.
+export function isOpen(d, refs) {
+  if (d.status === 'INACTIVE') return false;
+  // A section is judged by its semester alone: its own copies of course and department go stale when the semester is moved.
   const semester = refs.semesters?.[d.semesterId];
-  if (semester) return isOpen(semester, refs, today);
-  return [['departmentId', 'departments'], ['courseId', 'courses'], ['academicYearId', 'academicYears']]
-    .every(([key, name]) => { const parent = refs[name]?.[d[key]]; return !parent || isOpen(parent, refs, today); });
+  if (semester) return isOpen(semester, refs);
+  return [['departmentId', 'departments'], ['courseId', 'courses']]
+    .every(([key, name]) => { const parent = refs[name]?.[d[key]]; return !parent || isOpen(parent, refs); });
+}
+
+// A student's academic year is the years they study, such as 2025-2029. Returns it tidied ("2025 - 2029" -> "2025-2029"), or '' when it is not one.
+// Students move within their own course and department; an older section with no department matches on course alone.
+export const sameClassGroup = (a, b) => a.courseId === b.courseId && (!a.departmentId || !b.departmentId || a.departmentId === b.departmentId);
+
+export function academicYear(raw) {
+  const m = String(raw ?? '').trim().match(/^(\d{4})\s*-\s*(\d{4})$/);
+  return m && Number(m[2]) > Number(m[1]) ? `${m[1]}-${m[2]}` : '';
 }
 
 export const enrollmentKey = (number) => number.trim().toUpperCase();
@@ -432,6 +441,12 @@ export const currentEnrollment = (active) => [...active].sort((a, b) => (b.enrol
 
 // "Science · 2nd year · Section A"; parts the college has not filled in are left out.
 // shortcut: assumes two semesters a year, add a per-course setting if a college runs trimesters.
+// Whether a subject is taught in a section: same course, and the same department and semester number when both records have them
+// (older records lack those fields and match on course alone).
+export const taughtIn = (subject, section, semester) => subject.courseId === section.courseId
+  && (!subject.departmentId || !section.departmentId || subject.departmentId === section.departmentId)
+  && (!subject.semesterNumber || !semester?.number || subject.semesterNumber === semester.number);
+
 export function classLine(department, semesterNumber, section) {
   const year = Math.ceil(Number(semesterNumber) / 2);
   return [department, year > 0 && `${year}${['st', 'nd', 'rd'][year - 1] ?? 'th'} year`, section].filter(Boolean).join(' · ');

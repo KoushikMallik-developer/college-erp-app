@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dayBefore, splitPromotion, addDays, overdueDays, toCsv, csvEscape, leaveOverlaps, parseCsv, applyChanges, attendanceAdvice, validLink, taskState, feeBalance, feeDebtors, validAmount, docRows, cgpa, DEFAULT_SCALE, gpa, parseGradeScale, scaleOf, classAlerts, classNow, defaultPeriod, periodChoices, generateTimetable, nowIn, periodTimes, slotLocks, attendanceBySubject, attendanceEntries, attendanceStreak, checkExam, groupByCost, computeResult, classLine, currentEnrollment, isOpen, enrollmentKey, percent, planAttendanceWrites, loginEmail, recordKey, roomKey, todayIn, validTimeZone } from '../src/lib/calc';
+import { dayBefore, splitPromotion, addDays, overdueDays, toCsv, csvEscape, leaveOverlaps, parseCsv, applyChanges, attendanceAdvice, validLink, taskState, feeBalance, feeDebtors, validAmount, docRows, cgpa, DEFAULT_SCALE, gpa, parseGradeScale, scaleOf, classAlerts, classNow, defaultPeriod, periodChoices, academicYear, sameClassGroup, taughtIn, generateTimetable, nowIn, periodTimes, slotLocks, attendanceBySubject, attendanceEntries, attendanceStreak, checkExam, groupByCost, computeResult, classLine, currentEnrollment, isOpen, enrollmentKey, percent, planAttendanceWrites, loginEmail, recordKey, roomKey, todayIn, validTimeZone } from '../src/lib/calc';
 
 describe('attendance', () => {
   it('excludes leave from the percentage', () => {
@@ -417,26 +417,62 @@ it('takes the enrollment made last as the current one, whatever order they arriv
   expect(currentEnrollment([])).toBeUndefined();
 });
 
-it('offers nothing that is inactive, in a finished year, or under either', () => {
+it('offers nothing that is inactive or under something inactive, and ignores any academic year', () => {
   const refs = {
     departments: { off: { status: 'INACTIVE' }, on: { status: 'ACTIVE' } },
-    courses: { c: { departmentId: 'on' }, dead: { departmentId: 'off' } },
-    academicYears: {
-      past: { active: false, endDate: '2025-06-30' }, now: { active: true, endDate: '2026-06-30' }, next: { active: false, endDate: '2027-06-30' },
-    },
-    semesters: { old: { courseId: 'c', academicYearId: 'past' }, live: { courseId: 'c', academicYearId: 'now' } },
+    courses: { c: { departmentId: 'on' }, dead: { departmentId: 'off' } }, // an older course still names its department
+    semesters: { live: { courseId: 'c' }, old: { courseId: 'c', academicYearId: 'long-gone' } },
   };
-  const open = (d) => isOpen(d, refs, '2026-07-15');
+  const open = (d) => isOpen(d, refs);
   expect(open({ semesterId: 'live' })).toBe(true);
-  expect(open({ semesterId: 'old' })).toBe(false); // the section of a past year
-  expect(open({ semesterId: 'live', courseId: 'dead', academicYearId: 'past' })).toBe(true); // stale copies on a section are ignored
+  expect(open({ semesterId: 'old' })).toBe(true); // an academic year on an older record does not matter
+  expect(open({ semesterId: 'live', courseId: 'dead' })).toBe(true); // stale copies on a section are ignored
   expect(open({ courseId: 'dead' })).toBe(false); // its department is inactive
   expect(open({ status: 'INACTIVE' })).toBe(false);
-  expect(open(refs.academicYears.now)).toBe(true); // still current after its end date
-  expect(open(refs.academicYears.next)).toBe(true); // can be set up in advance
   expect(open({ courseId: 'gone' })).toBe(true); // a broken link hides nothing
+});
+
+it('a student academic year is two years in order, tidied to 2025-2029', () => {
+  expect(academicYear('2025-2029')).toBe('2025-2029');
+  expect(academicYear(' 2026 - 2030 ')).toBe('2026-2030');
+  expect(academicYear('2029-2025')).toBe(''); // ends before it starts
+  expect(academicYear('2026-27')).toBe(''); // the old style
+  expect(academicYear('')).toBe('');
+  expect(academicYear(undefined)).toBe('');
+});
+
+it('a section is taught the subjects of its own department and semester, and older records match on course', () => {
+  const section = { courseId: 'bt', departmentId: 'cse' };
+  const sem = { number: 1 };
+  expect(taughtIn({ courseId: 'bt', departmentId: 'cse', semesterNumber: 1 }, section, sem)).toBe(true);
+  expect(taughtIn({ courseId: 'bt', departmentId: 'ece', semesterNumber: 1 }, section, sem)).toBe(false); // another department
+  expect(taughtIn({ courseId: 'bt', departmentId: 'cse', semesterNumber: 2 }, section, sem)).toBe(false); // another semester
+  expect(taughtIn({ courseId: 'mba', departmentId: 'cse', semesterNumber: 1 }, section, sem)).toBe(false); // another course
+  expect(taughtIn({ courseId: 'bt' }, section, sem)).toBe(true); // an older subject: course alone
+  expect(taughtIn({ courseId: 'bt', departmentId: 'ece', semesterNumber: 3 }, { courseId: 'bt' }, undefined)).toBe(true); // an older section
+});
+
+it('a department is hidden when its course is inactive, and so is everything under it', () => {
+  const refs = {
+    courses: { live: { status: 'ACTIVE' }, dead: { status: 'INACTIVE' } },
+    departments: { cse: { courseId: 'live' }, old: { courseId: 'dead' } },
+    semesters: { a: { courseId: 'live', departmentId: 'cse' }, b: { courseId: 'dead', departmentId: 'old' } },
+  };
+  const open = (d) => isOpen(d, refs);
+  expect(open({ departmentId: 'cse' })).toBe(true);
+  expect(open({ departmentId: 'old' })).toBe(false);
+  expect(open({ semesterId: 'a' })).toBe(true);
+  expect(open({ semesterId: 'b' })).toBe(false);
 });
 
 it('the last 7 days start six days back, across a month and a year', () => {
   expect(dayBefore('2027-01-03', 6)).toBe('2026-12-28');
+});
+
+it('a class is promoted only within its own course and department', () => {
+  const from = { courseId: 'c1', departmentId: 'd1' };
+  expect(sameClassGroup(from, { courseId: 'c1', departmentId: 'd1' })).toBe(true);
+  expect(sameClassGroup(from, { courseId: 'c1', departmentId: 'd2' })).toBe(false);
+  expect(sameClassGroup(from, { courseId: 'c2', departmentId: 'd1' })).toBe(false);
+  expect(sameClassGroup(from, { courseId: 'c1' })).toBe(true); // an older section with no department
 });

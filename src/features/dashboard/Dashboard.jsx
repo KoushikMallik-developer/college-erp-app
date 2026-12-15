@@ -79,7 +79,7 @@ function AdminStats() {
   ];
   return (
     <>
-      <div className="mb-[18px] grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-4 [&>.card]:mb-0">
+      <div className="mb-[18px] grid grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-4 [&>.card]:mb-0">
         {tiles.map(([label, n]) => (
           <div className="card" key={label}><div className="text-4xl leading-[1.1] font-semibold tracking-[-1px] tabular-nums">{n}</div><div className="mt-2 text-xs font-medium text-muted">{label}</div></div>
         ))}
@@ -215,24 +215,23 @@ function FacultySummary() {
   const { data, loading, error } = useAsync(async () => {
     const from = dayBefore(today(), 6);
     const month = `${today().slice(0, 7)}-01`;
-    const [assigned, sections, courses, departments, years, semesters, mine, requests, sessions] = await Promise.all([
+    const [assigned, sections, courses, departments, semesters, mine, requests, sessions] = await Promise.all([
       list(query(tcol(iid, 'teachingAssignments'), where('facultyId', '==', profile.facultyId), where('active', '==', true))),
       list(tcol(iid, 'sections')),
       list(tcol(iid, 'courses')),
       list(tcol(iid, 'departments')),
-      list(tcol(iid, 'academicYears')),
       list(tcol(iid, 'semesters')),
       has('attendance') ? list(query(tcol(iid, 'facultyAttendance'), where('facultyId', '==', profile.facultyId))).catch(() => []) : [],
       has('requests') ? list(query(tcol(iid, 'requests'), where('facultyId', '==', profile.facultyId))).catch(() => []) : [],
       // The chart is optional: if it cannot load (for example its index is still building) the rest still shows.
       has('attendance') ? list(query(tcol(iid, 'classSessions'), where('facultyId', '==', profile.facultyId), where('date', '>=', from))).catch((e) => e) : [],
     ]);
-    const S = byId(sections), C = byId(courses), D = byId(departments), Y = byId(years), M = byId(semesters);
-    const refs = { departments: D, courses: C, academicYears: Y, semesters: M };
-    const classes = assigned.filter((a) => isOpen(a, refs, today())).map((a) => {
+    const S = byId(sections), C = byId(courses), D = byId(departments), M = byId(semesters);
+    const refs = { departments: D, courses: C, semesters: M };
+    const classes = assigned.filter((a) => isOpen(a, refs)).map((a) => {
       const s = S[a.sectionId];
       const course = C[s?.courseId];
-      const where = [D[course?.departmentId]?.name, course?.name, Y[s?.academicYearId]?.label, M[s?.semesterId]?.name].filter(Boolean);
+      const where = [course?.name, D[M[s?.semesterId]?.departmentId ?? s?.departmentId ?? course?.departmentId]?.name, M[s?.semesterId]?.name].filter(Boolean);
       return { id: a.id, subject: a.subjectName, section: s?.name ?? '—', where: where.join(' · ') };
     }).sort((x, y) => x.subject.localeCompare(y.subject));
     const marks = mine.filter((m) => m.date >= month);

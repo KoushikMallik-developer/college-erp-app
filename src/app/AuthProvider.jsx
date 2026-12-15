@@ -8,7 +8,8 @@ import { featureOn } from '../lib/features';
 const Ctx = createContext(null);
 export const useCtx = () => useContext(Ctx);
 
-const EMPTY = { loading: false, user: null, profile: null, institution: null, error: '' };
+// verifying: signed in with Firebase, but the account and college are still being read, so the sign-in page must not look idle.
+const EMPTY = { loading: false, verifying: false, user: null, profile: null, institution: null, error: '' };
 
 export function AuthProvider({ children }) {
   const [state, setState] = useState({ ...EMPTY, loading: true });
@@ -17,6 +18,7 @@ export function AuthProvider({ children }) {
     () =>
       onAuthStateChanged(auth, async (user) => {
         if (!user) return setState(EMPTY);
+        setState((s) => ({ ...s, verifying: true }));
         const reject = async (error) => {
           await signOut(auth);
           setState({ ...EMPTY, error });
@@ -37,7 +39,7 @@ export function AuthProvider({ children }) {
           // Logins that exist only for one feature are refused while it is off.
           const needs = { PARENT: 'parents', LIBRARIAN: 'library' }[profile.role];
           if (needs && !featureOn(institution.off, needs)) return reject('This kind of access is switched off for your college.');
-          setState({ loading: false, user, profile, institution, error: '' });
+          setState({ ...EMPTY, user, profile, institution });
         } catch {
           reject('Could not load your account.');
         }

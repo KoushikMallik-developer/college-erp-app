@@ -5,6 +5,7 @@ import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { tcol, tdoc } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
+import { academicYear } from '../../lib/calc';
 import { byId, createLogin, list, openFilter, sendSetPasswordEmail } from '../../lib/data';
 import { useRemovePerson } from '../../lib/remove';
 import FilePanel from '../../components/FilePanel';
@@ -133,7 +134,7 @@ function Profile({ s, reload }) {
     <div className="card">
       <Alert kind="error">{error || del.error}</Alert>
       <Alert kind="ok">{done}</Alert>
-      <Facts items={[['Enrollment number', s.enrollmentNumber], ['Email', s.email], ['Full name', s.name], ['Phone', s.phone], ['Admission date', s.admissionDate]]} />
+      <Facts items={[['Enrollment number', s.enrollmentNumber], ['Email', s.email], ['Full name', s.name], ['Phone', s.phone], ['Admission date', s.admissionDate], ['Academic year', s.academicYear]]} />
       <div className="row">
         <Button variant="primary" disabled={busy} onClick={() => setEditing(true)}>Edit details</Button>
         {s.status === 'ACTIVE'
@@ -189,14 +190,16 @@ function GiveLogin({ s, onClose }) {
 
 export function EditStudent({ s, onClose }) {
   const { iid, uid } = useCtx();
-  const { values, bind } = useForm({ name: s.name, phone: s.phone ?? '', admissionDate: s.admissionDate ?? '' });
+  const { values, bind } = useForm({ name: s.name, phone: s.phone ?? '', admissionDate: s.admissionDate ?? '', academicYear: s.academicYear ?? '' });
   const { busy, error, run } = useAction();
   const save = (e) => {
     e.preventDefault();
     run(async () => {
       const name = values.name.trim();
+      const years = academicYear(values.academicYear);
+      if (values.academicYear.trim() && !years) throw new Error('Academic year must look like 2025-2029.'); // blank is allowed for students added before it existed
       const batch = writeBatch(db);
-      batch.update(tdoc(iid, 'students', s.id), { ...values, name, updatedAt: serverTimestamp() });
+      batch.update(tdoc(iid, 'students', s.id), { ...values, name, academicYear: years, updatedAt: serverTimestamp() });
       const renamed = name !== s.name;
       const auditId = audit(batch, { iid, uid }, renamed ? 'STUDENT_RENAMED' : 'STUDENT_UPDATED', 'students', s.id, { name, ...(renamed && { old: s.name }) });
       if (renamed) {
@@ -217,6 +220,7 @@ export function EditStudent({ s, onClose }) {
           <Input label="Full name" required {...bind('name')} />
           <Input label="Phone" type="tel" {...bind('phone')} />
           <Input label="Admission date" type="date" {...bind('admissionDate')} />
+          <Input label="Academic year" required={false} hint="e.g. 2025-2029" {...bind('academicYear')} />
         </div>
         <p className="muted">The enrollment number and email cannot be changed.</p>
         <div className="row">
@@ -229,10 +233,10 @@ export function EditStudent({ s, onClose }) {
 }
 
 function Enrollments({ s }) {
-  const { iid, today } = useCtx();
+  const { iid } = useCtx();
   const { data, loading, error, reload } = useAsync(async () => {
     const [open, enrollments, semesters, sections] = await Promise.all([
-      openFilter(iid, today()),
+      openFilter(iid),
       list(query(tcol(iid, 'enrollments'), where('studentId', '==', s.id))),
       list(tcol(iid, 'semesters')),
       list(tcol(iid, 'sections')),
@@ -290,7 +294,7 @@ function EnrollModal({ s, data, onClose }) {
       // ID = studentId_semesterId: one enrollment per period, and rules can find it with one lookup.
       await setDoc(tdoc(iid, 'enrollments', `${s.id}_${section.semesterId}`), {
         studentId: s.id, studentName: s.name, enrollmentNumber: s.enrollmentNumber, courseId: section.courseId,
-        academicYearId: section.academicYearId, semesterId: section.semesterId, sectionId: section.id,
+        semesterId: section.semesterId, sectionId: section.id,
         status: 'ACTIVE', enrolledAt: serverTimestamp(), updatedAt: serverTimestamp(),
       });
       onClose(true);

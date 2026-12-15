@@ -8,7 +8,7 @@ import { audit } from '../../lib/audit';
 import { assertCodeFree, createLogin, employeeCode, list, sendSetPasswordEmail } from '../../lib/data';
 import { usePaged } from '../../lib/paged';
 import { toCsv } from '../../lib/calc';
-import { Alert, Badge, Button, Input, Modal, PageHeader, Select, Table, downloadCsv, toOptions, useAction, useAsync, useForm } from '../../components/ui';
+import { Alert, Badge, Button, Input, Modal, PageHeader, SearchBox, Select, StatusFilter, Table, downloadCsv, toOptions, useAction, useAsync, useForm } from '../../components/ui';
 import ImportCsv from '../../components/ImportCsv';
 import { useRemovePerson } from '../../lib/remove';
 import { EditFaculty } from './FacultyDetail';
@@ -35,10 +35,9 @@ export default function Faculty() {
         <Button disabled={!page.rows.length} onClick={() => downloadCsv('faculty.csv', toCsv([['Employee code', 'Name', 'Email', 'Phone', 'Designation', 'Status'],
           ...page.rows.map((r) => [r.employeeCode, r.name, r.email, r.phone, r.designation, r.status])]))}>Export CSV</Button>
       </PageHeader>
-      <div className="row mb-3">
-        <Input label="Search by name" hint="From the start of the name" value={search} onChange={setSearch} />
-        <Select label="Status" value={status} onChange={setStatus} placeholder="All"
-          options={[{ value: 'ACTIVE', label: 'Active' }, { value: 'INACTIVE', label: 'Inactive' }]} />
+      <div className="mb-3 flex flex-wrap items-center gap-3">
+        <StatusFilter value={status} onChange={setStatus} />
+        <SearchBox value={search} onChange={setSearch} placeholder="Search by name (start of the name)" />
       </div>
       <Alert kind="error">{page.error?.message || del.error}</Alert>
       <Table plain paged more={page.more} onMore={page.loadMore}

@@ -49,10 +49,10 @@ function AdminExams() {
 
 // Creates an exam, or edits one. The semester is fixed once created: papers and marks belong to it.
 function ExamForm({ exam, onClose }) {
-  const { iid, today } = useCtx();
+  const { iid } = useCtx();
   const semesters = useAsync(async () => {
     if (exam) return []; // editing shows no semester dropdown
-    const [open, rows] = await Promise.all([openFilter(iid, today()), list(tcol(iid, 'semesters'))]);
+    const [open, rows] = await Promise.all([openFilter(iid), list(tcol(iid, 'semesters'))]);
     return rows.filter(open);
   }, [iid]);
   const { values, bind } = useForm({ name: exam?.name ?? '', type: exam?.type ?? '', semesterId: '', startDate: exam?.startDate ?? '', endDate: exam?.endDate ?? '' });
@@ -65,7 +65,7 @@ function ExamForm({ exam, onClose }) {
       else {
         const sem = byId(semesters.data)[values.semesterId];
         await addDoc(tcol(iid, 'exams'), {
-          ...fields, courseId: sem.courseId, semesterId: sem.id, academicYearId: sem.academicYearId,
+          ...fields, courseId: sem.courseId, semesterId: sem.id,
           status: 'DRAFT', createdAt: serverTimestamp(),
         });
       }

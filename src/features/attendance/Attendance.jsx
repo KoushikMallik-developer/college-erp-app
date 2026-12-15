@@ -63,7 +63,7 @@ function ClassRegister() {
       has('timetable') ? list(query(tcol(iid, 'timetableSlots'), where('facultyId', '==', profile.facultyId))).catch(() => []) : [],
       list(tcol(iid, 'sections')),
     ]);
-    return { classes: await openClasses(iid, classes, today()), slots, sections: byId(sections) };
+    return { classes: await openClasses(iid, classes), slots, sections: byId(sections) };
   }, [iid]);
   if (assignments.loading) return <Loading />;
   const { classes, slots, sections } = assignments.data ?? { classes: [], slots: [], sections: {} };

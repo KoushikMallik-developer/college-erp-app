@@ -84,7 +84,7 @@ function AdminTimetable() {
   const [editing, setEditing] = useState(null);
   const [generating, setGenerating] = useState(false);
   const sections = useAsync(async () => {
-    const [open, rows] = await Promise.all([openFilter(iid, today()), list(tcol(iid, 'sections'))]);
+    const [open, rows] = await Promise.all([openFilter(iid), list(tcol(iid, 'sections'))]);
     return rows.map((s) => ({ ...s, open: open(s) }));
   }, [iid]);
   const slots = useAsync(

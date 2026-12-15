@@ -10,7 +10,8 @@ async function loadClass(iid, studentId) {
   if (!e) return '';
   const get = async (collection, id) => (await getDoc(tdoc(iid, collection, id))).data();
   const [course, semester, section] = await Promise.all([get('courses', e.courseId), get('semesters', e.semesterId), get('sections', e.sectionId)]);
-  const department = course?.departmentId ? await get('departments', course.departmentId) : null;
+  const departmentId = semester?.departmentId ?? course?.departmentId; // older semesters take it from the course
+  const department = departmentId ? await get('departments', departmentId) : null;
   return classLine(department?.name, semester?.number, section?.name);
 }
 

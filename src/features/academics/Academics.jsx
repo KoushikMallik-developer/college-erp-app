@@ -4,8 +4,9 @@ import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { tcol, tdoc } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
+import { taughtIn } from '../../lib/calc';
 import { byId, list, openFilter, setSubjectNameOnClasses } from '../../lib/data';
-import { Alert, Badge, Button, Loading, Modal, PageHeader, Select, Table, Tabs, toOptions, useAction, useAsync, useForm, useConfirm } from '../../components/ui';
+import { Alert, Badge, Button, Loading, Modal, PageHeader, SearchBox, Select, Table, Tabs, hasText, toOptions, useAction, useAsync, useForm, useConfirm } from '../../components/ui';
 import CrudPage from './CrudPage';
 
 const STATUS = [{ value: 'ACTIVE', label: 'Active' }, { value: 'INACTIVE', label: 'Inactive' }];
@@ -14,25 +15,26 @@ const day = (t) => t?.toDate?.().toLocaleDateString() ?? '';
 
 const CONFIGS = {
   departments: {
-    collection: 'departments', singular: 'department', columns: ['name', 'code', 'status'], unique: ['code'],
-    usedBy: [['courses', 'departmentId'], ['faculty', 'departmentId'], ['students', 'departmentId']],
+    // A course (B.Tech, BBA, MCA...) has many departments; the same department code can repeat in another course.
+    collection: 'departments', singular: 'department', columns: ['name', 'code', 'courseId', 'status'], unique: ['code'], scope: 'courseId',
+    usedBy: [['semesters', 'departmentId'], ['subjects', 'departmentId'], ['faculty', 'departmentId'], ['students', 'departmentId']],
     fields: [
+      { name: 'courseId', label: 'Course', ref: ref('courses') },
       { name: 'name', label: 'Name' }, { name: 'code', label: 'Code' },
       { name: 'status', label: 'Status', options: STATUS, default: 'ACTIVE' },
     ],
   },
   courses: {
-    collection: 'courses', singular: 'course', columns: ['name', 'code', 'departmentId', 'duration', 'status'], unique: ['code'],
-    usedBy: [['subjects', 'courseId'], ['semesters', 'courseId'], ['sections', 'courseId'], ['students', 'courseId'], ['enrollments', 'courseId'], ['exams', 'courseId']],
+    collection: 'courses', singular: 'course', columns: ['name', 'code', 'duration', 'status'], unique: ['code'], drop: ['departmentId'], // courses used to point at a department; now departments point at a course
+    usedBy: [['departments', 'courseId'], ['subjects', 'courseId'], ['semesters', 'courseId'], ['sections', 'courseId'], ['students', 'courseId'], ['enrollments', 'courseId'], ['exams', 'courseId']],
     fields: [
       { name: 'name', label: 'Name' }, { name: 'code', label: 'Code' },
-      { name: 'departmentId', label: 'Department', ref: ref('departments') },
       { name: 'duration', label: 'Duration (semesters)', type: 'number', min: 1, step: 1 },
       { name: 'status', label: 'Status', options: STATUS, default: 'ACTIVE' },
     ],
   },
   subjects: {
-    collection: 'subjects', singular: 'subject', columns: ['name', 'code', 'courseId', 'semesterNumber', 'maxMarks', 'passMarks'],
+    collection: 'subjects', singular: 'subject', columns: ['name', 'code', 'courseId', 'departmentId', 'semesterNumber', 'maxMarks', 'passMarks'],
     usedBy: [['teachingAssignments', 'subjectId'], ['examSubjects', 'subjectId']],
     onSaved: (iid, id, data, today, isNew) => !isNew && setSubjectNameOnClasses(iid, id, data.name, today),
     check: (d, lookups) => {
@@ -43,41 +45,21 @@ const CONFIGS = {
     fields: [
       { name: 'name', label: 'Name' }, { name: 'code', label: 'Code' },
       { name: 'courseId', label: 'Course', ref: ref('courses') },
+      { name: 'departmentId', label: 'Department', ref: ref('departments'), within: 'courseId' },
       { name: 'semesterNumber', label: 'Semester number', type: 'number', min: 1, step: 1 },
       { name: 'maxMarks', label: 'Default max marks', type: 'number', min: 1 },
       { name: 'passMarks', label: 'Default pass marks', type: 'number', min: 0 },
     ],
   },
-  academicYears: {
-    collection: 'academicYears', singular: 'academic year', orderBy: 'label', columns: ['label', 'startDate', 'endDate', 'active'], unique: ['label'],
-    check: (d) => (d.endDate < d.startDate ? 'The end date cannot be before the start date.' : ''),
-    // Only one year is "current": making this one current switches the others off.
-    onSaved: async (iid, id, data) => {
-      if (!data.active) return;
-      const others = (await list(query(tcol(iid, 'academicYears'), where('active', '==', true)))).filter((y) => y.id !== id);
-      if (!others.length) return;
-      const batch = writeBatch(db);
-      others.forEach((y) => batch.update(tdoc(iid, 'academicYears', y.id), { active: false, updatedAt: serverTimestamp() }));
-      await batch.commit();
-    },
-    usedBy: [['semesters', 'academicYearId'], ['sections', 'academicYearId'], ['enrollments', 'academicYearId'], ['teachingAssignments', 'academicYearId'], ['exams', 'academicYearId']],
-    fields: [
-      { name: 'label', label: 'Label', hint: 'e.g. 2026-27' },
-      { name: 'startDate', label: 'Start date', type: 'date' }, { name: 'endDate', label: 'End date', type: 'date' },
-      { name: 'active', label: 'Current year', type: 'bool', default: false },
-    ],
-  },
   semesters: {
-    collection: 'semesters', singular: 'semester', columns: ['name', 'courseId', 'academicYearId', 'number', 'startDate', 'endDate'],
+    collection: 'semesters', singular: 'semester', columns: ['name', 'courseId', 'departmentId', 'number'],
     usedBy: [['sections', 'semesterId'], ['enrollments', 'semesterId'], ['teachingAssignments', 'semesterId'], ['exams', 'semesterId']],
-    copiedTo: { collection: 'sections', by: 'semesterId', fields: ['courseId', 'academicYearId'] },
-    check: (d) => (d.endDate < d.startDate ? 'The end date cannot be before the start date.' : ''),
+    copiedTo: { collection: 'sections', by: 'semesterId', fields: ['courseId', 'departmentId'] },
     fields: [
-      { name: 'name', label: 'Name', hint: 'e.g. BSc Sem 1 2026-27' },
+      { name: 'name', label: 'Name', hint: 'e.g. CSE Semester 1' },
       { name: 'courseId', label: 'Course', ref: ref('courses') },
-      { name: 'academicYearId', label: 'Academic year', ref: ref('academicYears', 'label') },
+      { name: 'departmentId', label: 'Department', ref: ref('departments'), within: 'courseId' },
       { name: 'number', label: 'Semester number', type: 'number', min: 1, step: 1 },
-      { name: 'startDate', label: 'Start date', type: 'date' }, { name: 'endDate', label: 'End date', type: 'date' },
     ],
   },
   sections: {
@@ -85,19 +67,21 @@ const CONFIGS = {
     usedBy: [['enrollments', 'sectionId'], ['teachingAssignments', 'sectionId'], ['timetableSlots', 'sectionId']],
     fields: [
       { name: 'name', label: 'Section name', hint: 'e.g. Sem 1 - A' },
-      { name: 'semesterId', label: 'Semester', ref: { collection: 'semesters', label: 'name' }, copy: { courseId: 'courseId', academicYearId: 'academicYearId' } },
+      { name: 'semesterId', label: 'Semester', ref: { collection: 'semesters', label: 'name' }, copy: { courseId: 'courseId', departmentId: 'departmentId' } },
       { name: 'room', label: 'Default room', required: false },
     ],
   },
 };
 
+// The order a college is set up in: a course has departments; each department has semesters; each semester has sections
+// and its own subjects; then teachers are assigned. A student's academic year (2025-2029) is student data, not part of this.
 const TABS = [
-  ['departments', 'Departments'], ['courses', 'Courses'], ['subjects', 'Subjects'], ['academicYears', 'Academic years'],
-  ['semesters', 'Semesters'], ['sections', 'Sections'], ['assignments', 'Teaching assignments'],
+  ['courses', 'Courses'], ['departments', 'Departments'], ['semesters', 'Semesters'],
+  ['sections', 'Sections'], ['subjects', 'Subjects'], ['assignments', 'Teaching assignments'],
 ];
 
 export default function Academics() {
-  const [tab, setTab] = useState('departments');
+  const [tab, setTab] = useState('courses');
   return (
     <>
       <PageHeader title="Academics" />
@@ -110,24 +94,30 @@ export default function Academics() {
 // A teacher is never edited on an assignment: a replacement creates a new one and deactivates the old one,
 // so the old teacher loses write access and the new teacher gets their own attendance documents.
 function Assignments() {
-  const { iid, uid, today } = useCtx();
+  const { iid, uid } = useCtx();
   const [mode, setMode] = useState(null); // { replace?: assignment }
+  const [q, setQ] = useState('');
   const { data, loading, error, reload } = useAsync(async () => {
-    const [open, assignments, faculty, subjects, sections, courses] = await Promise.all([
-      openFilter(iid, today()),
+    const [open, assignments, faculty, subjects, sections, courses, departments, semesters] = await Promise.all([
+      openFilter(iid),
       list(query(tcol(iid, 'teachingAssignments'), orderBy('createdAt', 'desc'))),
       list(query(tcol(iid, 'faculty'), where('status', '==', 'ACTIVE'))).then((rows) => rows.sort((x, y) => x.name.localeCompare(y.name))),
       list(tcol(iid, 'subjects')),
       list(tcol(iid, 'sections')),
       list(tcol(iid, 'courses')),
+      list(tcol(iid, 'departments')),
+      list(tcol(iid, 'semesters')),
     ]);
-    return { open, assignments, faculty, subjects, sections, C: byId(courses), S: byId(subjects), SE: byId(sections) };
+    return { open, assignments, faculty, subjects, sections, C: byId(courses), D: byId(departments), SM: byId(semesters), S: byId(subjects), SE: byId(sections) };
   }, [iid]);
   const action = useAction();
   const confirm = useConfirm();
 
   if (loading) return <Loading />;
   if (error) return <Alert kind="error">{error.message}</Alert>;
+
+  const subjectOf = (a) => data.S[a.subjectId]?.name ?? a.subjectName ?? '—';
+  const statusOf = (a) => (!a.active ? 'Replaced / ended' : a.teacherInactive ? 'Needs a teacher' : 'Active');
 
   const deactivate = (a) =>
     action.run(async () => {
@@ -141,18 +131,21 @@ function Assignments() {
   return (
     <>
       <Alert kind="error">{action.error}</Alert>
-      <div className="row mb-3">
+      <div className="mb-3 flex flex-wrap items-center gap-3">
         <Button variant="primary" onClick={() => setMode({})}>Assign a teacher</Button>
+        <SearchBox value={q} onChange={setQ} />
       </div>
       <Table
-        rows={data.assignments}
+        filter={false}
+        rows={data.assignments.filter((a) => hasText(q, subjectOf(a), data.SE[a.sectionId]?.name, a.facultyName, statusOf(a)))}
+        empty={q.trim() ? 'Nothing matches your search.' : undefined}
         columns={[
-          { key: 'subject', label: 'Subject', render: (a) => data.S[a.subjectId]?.name ?? a.subjectName ?? '—' },
-          { key: 'section', label: 'Section', render: (a) => data.SE[a.sectionId]?.name ?? '—' },
+          { key: 'subject', label: 'Subject', text: subjectOf, render: subjectOf },
+          { key: 'section', label: 'Section', text: (a) => data.SE[a.sectionId]?.name ?? '', render: (a) => data.SE[a.sectionId]?.name ?? '—' },
           { key: 'facultyName', label: 'Teacher' },
           { key: 'createdAt', label: 'From', text: (a) => a.createdAt?.toMillis?.() ?? 0, render: (a) => day(a.createdAt) },
           { key: 'endedAt', label: 'Until', text: (a) => a.endedAt?.toMillis?.() ?? 0, render: (a) => day(a.endedAt) },
-          { key: 'active', label: 'Status', render: (a) => (!a.active ? <Badge>Replaced / ended</Badge> : a.teacherInactive ? <Badge kind="warn">Needs a teacher</Badge> : <Badge kind="ok">Active</Badge>) },
+          { key: 'active', label: 'Status', text: statusOf, render: (a) => (!a.active ? <Badge>Replaced / ended</Badge> : a.teacherInactive ? <Badge kind="warn">Needs a teacher</Badge> : <Badge kind="ok">Active</Badge>) },
         ]}
         actions={(a) => a.active && (
           <>
@@ -175,11 +168,11 @@ function AssignForm({ data, replace, onClose }) {
   const { busy, error, run } = useAction();
   const F = byId(data.faculty);
   // Several courses can have a subject with the same name, so say which course, code and semester each one is.
-  const courseName = (x) => data.C[x.courseId]?.name ?? '';
   const sectionOptions = data.sections.filter((x) => data.open(x) || x.id === replace?.sectionId)
-    .map((x) => ({ value: x.id, label: [x.name, courseName(x)].filter(Boolean).join(' · ') }));
+    .map((x) => ({ value: x.id, label: [x.name, data.C[x.courseId]?.name, data.D[x.departmentId]?.name, data.SM[x.semesterId]?.name].filter(Boolean).join(' · ') }));
   const picked = data.SE[values.sectionId];
-  const subjectOptions = data.subjects.filter((x) => x.id === replace?.subjectId || (data.open(x) && picked && x.courseId === picked.courseId))
+  const pickedSemester = data.SM[picked?.semesterId];
+  const subjectOptions = data.subjects.filter((x) => x.id === replace?.subjectId || (data.open(x) && picked && taughtIn(x, picked, pickedSemester)))
     .map((x) => ({ value: x.id, label: [x.name, x.code && `(${x.code})`, x.semesterNumber && `Sem ${x.semesterNumber}`].filter(Boolean).join(' ') }));
 
   const submit = (e) => {
@@ -196,7 +189,7 @@ function AssignForm({ data, replace, onClose }) {
       const ref = doc(tcol(iid, 'teachingAssignments'));
       batch.set(ref, {
         facultyId: faculty.id, facultyName: faculty.name, subjectId: subject.id, subjectName: subject.name,
-        sectionId: section.id, semesterId: section.semesterId, academicYearId: section.academicYearId,
+        sectionId: section.id, semesterId: section.semesterId,
         active: true, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
       });
       if (replace) {

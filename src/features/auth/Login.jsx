@@ -10,10 +10,11 @@ import { ThemeToggle } from '../../components/widgets';
 import { loginEmail } from '../../lib/calc';
 
 export default function Login() {
-  const { error: accountError } = useCtx();
+  const { error: accountError, verifying } = useCtx();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const { busy, error, done, run } = useAction();
+  const { busy: asking, error, done, run } = useAction();
+  const busy = asking || verifying; // stays busy until the account is loaded and the page changes
 
   const submit = (e) => {
     e.preventDefault();

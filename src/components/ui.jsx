@@ -146,10 +146,10 @@ export function PageHeader({ title, children }) {
 
 export function Tabs({ tabs, value, onChange }) {
   return (
-    <div className="mb-6 flex flex-wrap items-center gap-6 border-b border-line print:hidden" role="tablist">
+    <div className="mb-6 flex items-center gap-6 overflow-x-auto border-b border-line print:hidden" role="tablist">
       {tabs.map((t) => (
         <button key={t.value} role="tab" aria-selected={value === t.value} onClick={() => onChange(t.value)}
-          className="-mb-px cursor-pointer border-0 border-b-2 border-transparent bg-transparent px-[3px] py-3 text-[13px] font-medium text-muted hover:text-ink aria-selected:border-brand aria-selected:font-[650] aria-selected:text-brand-deep">
+          className="shrink-0 cursor-pointer whitespace-nowrap border-0 border-b-2 border-transparent bg-transparent px-[3px] py-3 text-[13px] font-medium text-muted hover:text-ink aria-selected:border-brand aria-selected:font-[650] aria-selected:text-brand-deep">
           {t.label}
         </button>
       ))}
@@ -218,6 +218,7 @@ export function useConfirm() {
 }
 
 const SIZES = [15, 25, 50, 100];
+const blank = (v) => (v === '' || v == null ? '—' : v); // an empty cell reads as empty, not as a load that failed
 const plainValue = (v) => (typeof v === 'string' || typeof v === 'number' ? v : undefined);
 // What to sort and search a column by: its text(row) if it has one, else the stored value unless render changes what is shown.
 const valueOf = (c, r) => (c.text ? c.text(r) : c.render ? undefined : plainValue(r[c.key]));
@@ -230,9 +231,33 @@ export function Empty({ children }) {
   return <div className="grid justify-items-center gap-2 rounded-md border border-dashed border-field bg-card px-4 py-10 text-center text-muted"><Inbox size={28} /><p className="m-0">{children}</p></div>;
 }
 
+// A sliding on/off switch with its label, for a setting that applies at once.
+export function Switch({ label, checked, onChange }) {
+  return (
+    <label className="inline-flex min-h-11 cursor-pointer items-center gap-2.5 text-[13px] font-medium">
+      <button type="button" role="switch" aria-checked={checked} onClick={() => onChange(!checked)}
+        className={`relative h-6 min-h-0 w-11 shrink-0 cursor-pointer rounded-full border-0 p-0 transition-colors ${checked ? 'bg-brand' : 'bg-field'}`}>
+        <span className={`absolute top-0.5 left-0.5 size-5 rounded-full bg-white shadow transition-transform motion-reduce:transition-none ${checked ? 'translate-x-5' : ''}`} />
+      </button>
+      {label}
+    </label>
+  );
+}
+
+// A search box for a list that filters its own rows before the Table sorts and pages them (pass filter={false} to the Table).
+export const SearchBox = ({ value, onChange, placeholder = 'Search…' }) => (
+  <input className="ml-auto w-full max-w-[280px] phone:max-w-none" type="search" placeholder={placeholder} aria-label={placeholder === 'Search…' ? 'Search this list' : placeholder} value={value} onChange={(e) => onChange(e.target.value)} />
+);
+export const StatusFilter = ({ value, onChange }) => (
+  <select className="w-auto" aria-label="Status" value={value} onChange={(e) => onChange(e.target.value)}>
+    <option value="">All statuses</option><option value="ACTIVE">Active</option><option value="INACTIVE">Inactive</option>
+  </select>
+);
+export const hasText = (q, ...cells) => !q.trim() || cells.some((c) => String(c ?? '').toLowerCase().includes(q.trim().toLowerCase()));
+
 // `plain` shows every row as given (registers and entry sheets). `paged` keeps it plain but 15 rows to a page; `more` and
 // `onMore` are for a list the server hands out in parts: Next on the last page fetches the next part.
-export function Table({ columns, rows = [], empty = 'Nothing here yet.', actions, plain, paged, more, onMore }) {
+export function Table({ columns, rows = [], empty = 'Nothing here yet.', actions, plain, paged, more, onMore, filter = true }) {
   const [sort, setSort] = useState({ key: '', dir: 1 });
   const [text, setText] = useState('');
   const [size, setSize] = useState(SIZES[0]);
@@ -262,7 +287,7 @@ export function Table({ columns, rows = [], empty = 'Nothing here yet.', actions
   const flip = (key) => { setSort((v) => ({ key, dir: v.key === key ? -v.dir : 1 })); setPage(0); };
   return (
     <>
-      {!plain && (rows.length > 10 || text) && columns.some(sortable) && ( // kept while it holds text, so a live reload that shrinks the list cannot leave a hidden filter on
+      {filter && !plain && (rows.length > 10 || text) && columns.some(sortable) && ( // kept while it holds text, so a live reload that shrinks the list cannot leave a hidden filter on
         <input className="mb-3 max-w-[320px]" type="search" placeholder="Filter rows…" aria-label="Filter rows" value={text} onChange={(e) => { setText(e.target.value); setPage(0); }} />
       )}
       <div className="table-wrap">
@@ -282,7 +307,7 @@ export function Table({ columns, rows = [], empty = 'Nothing here yet.', actions
           <tbody>
             {visible.map((r) => (
               <tr key={r.id ?? JSON.stringify(r)}>
-                {columns.map((c) => <td key={c.key} data-label={c.label}>{c.render ? c.render(r) : r[c.key]}</td>)}
+                {columns.map((c) => <td key={c.key} data-label={c.label}>{blank(c.render ? c.render(r) : r[c.key])}</td>)}
                 {actions && <td className="text-right whitespace-nowrap phone:mt-1 phone:flex phone:flex-wrap phone:justify-start phone:gap-2 phone:border-t phone:border-line phone:pt-3 phone:whitespace-normal">{actions(r)}</td>}
               </tr>
             ))}

@@ -31,21 +31,20 @@ const studentUid = await account('student@demo.test', 'Aarav Sharma', { institut
 
 await put(`institutions/${iid}`, { name: 'Demo College', code: iid, status: 'ACTIVE', timezone: 'UTC', createdAt: Timestamp.now(), updatedAt: Timestamp.now() });
 await inst('libraries/lib1', { name: 'Demo library', librarianEmail: 'librarian@demo.test', librarianUid, status: 'ACTIVE', createdAt: Timestamp.now(), updatedAt: Timestamp.now() });
-await inst('departments/d1', { name: 'Science' });
-await inst('courses/c1', { name: 'B.Sc. Mathematics', departmentId: 'd1' });
-await inst('academicYears/y1', { label: '2026-27' });
-await inst('semesters/sem1', { name: 'Semester 1', courseId: 'c1', academicYearId: 'y1', number: 1 });
-await inst('semesters/sem2', { name: 'Semester 2', courseId: 'c1', academicYearId: 'y1', number: 2 });
-await inst('sections/sec3', { name: 'Section C', courseId: 'c1', academicYearId: 'y1', semesterId: 'sem2' });
-await inst('sections/sec1', { name: 'Section A', courseId: 'c1', academicYearId: 'y1', semesterId: 'sem1' });
-await inst('sections/sec2', { name: 'Section B', courseId: 'c1', academicYearId: 'y1', semesterId: 'sem1' });
-await inst('subjects/sub1', { name: 'Mathematics', courseId: 'c1', semesterNumber: 1, maxMarks: 100, passMarks: 40 });
+await inst('courses/c1', { name: 'B.Sc.' });
+await inst('departments/d1', { name: 'Mathematics', courseId: 'c1' });
+await inst('semesters/sem1', { name: 'Semester 1', courseId: 'c1', departmentId: 'd1', number: 1 });
+await inst('semesters/sem2', { name: 'Semester 2', courseId: 'c1', departmentId: 'd1', number: 2 });
+await inst('sections/sec3', { name: 'Section C', courseId: 'c1', departmentId: 'd1', semesterId: 'sem2' });
+await inst('sections/sec1', { name: 'Section A', courseId: 'c1', departmentId: 'd1', semesterId: 'sem1' });
+await inst('sections/sec2', { name: 'Section B', courseId: 'c1', departmentId: 'd1', semesterId: 'sem1' });
+await inst('subjects/sub1', { name: 'Mathematics', courseId: 'c1', departmentId: 'd1', semesterNumber: 1, maxMarks: 100, passMarks: 40 });
 await inst('faculty/f1', { name: 'Meera Rao', employeeCode: 'E01', email: 'teacher@demo.test', designation: 'Lecturer', status: 'ACTIVE', uid: facultyUid });
-await inst('students/s1', { name: 'Aarav Sharma', enrollmentNumber: 'EN001', enrollmentKey: 'EN001', email: 'student@demo.test', status: 'ACTIVE', uid: studentUid });
+await inst('students/s1', { name: 'Aarav Sharma', enrollmentNumber: 'EN001', enrollmentKey: 'EN001', academicYear: '2026-2030', email: 'student@demo.test', status: 'ACTIVE', uid: studentUid });
 await inst('students/s2', { name: 'Diya Patel', enrollmentNumber: 'EN002', enrollmentKey: 'EN002', email: '', status: 'ACTIVE' });
 await inst('enrollmentNumberIndex/EN001', { studentId: 's1' });
 await inst('enrollmentNumberIndex/EN002', { studentId: 's2' });
-await inst('subjects/sub2', { name: 'Physics', courseId: 'c1', semesterNumber: 1, maxMarks: 100, passMarks: 40 });
+await inst('subjects/sub2', { name: 'Physics', courseId: 'c1', departmentId: 'd1', semesterNumber: 1, maxMarks: 100, passMarks: 40 });
 await inst('faculty/f2', { name: 'Ravi Iyer', employeeCode: 'E02', email: '', designation: 'Lecturer', status: 'ACTIVE' });
 await inst('teachingAssignments/a2', {
   facultyId: 'f2', facultyName: 'Ravi Iyer', subjectId: 'sub2', subjectName: 'Physics', sectionId: 'sec1', semesterId: 'sem1', active: true,
@@ -62,7 +61,7 @@ await inst('teachingAssignments/a1', {
 });
 for (const [id, name] of [['s1', 'Aarav Sharma'], ['s2', 'Diya Patel']]) {
   await inst(`enrollments/${id}_sem1`, {
-    studentId: id, studentName: name, enrollmentNumber: id === 's1' ? 'EN001' : 'EN002', courseId: 'c1', academicYearId: 'y1',
+    studentId: id, studentName: name, enrollmentNumber: id === 's1' ? 'EN001' : 'EN002', courseId: 'c1',
     semesterId: 'sem1', sectionId: 'sec1', status: 'ACTIVE', enrolledAt: Timestamp.now(), updatedAt: Timestamp.now(),
   });
 }

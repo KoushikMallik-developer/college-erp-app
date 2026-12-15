@@ -7,19 +7,18 @@ import { tcol, tdoc } from './tenant';
 export const list = async (q) => (await getDocs(q)).docs.map((d) => ({ id: d.id, ...d.data() }));
 export const byId = (docs) => Object.fromEntries(docs.map((d) => [d.id, d]));
 // The filter for dropdowns that create something new (see isOpen). Existing records keep showing their names.
-export async function openFilter(iid, today) {
-  const names = ['departments', 'courses', 'academicYears', 'semesters'];
+export async function openFilter(iid) {
+  const names = ['departments', 'courses', 'semesters'];
   const refs = Object.fromEntries(await Promise.all(names.map(async (name) => [name, byId(await list(tcol(iid, name)))])));
-  return (d) => isOpen(d, refs, today);
+  return (d) => isOpen(d, refs);
 }
 // The same filter for a few classes: reads only what they point at, not every semester the college ever had.
-export async function openClasses(iid, classes, today) {
+export async function openClasses(iid, classes) {
   const load = async (name, ids) => byId(await Promise.all([...new Set(ids.filter(Boolean))].map(async (id) => ({ id, ...(await getDoc(tdoc(iid, name, id))).data() }))));
   const semesters = await load('semesters', classes.map((c) => c.semesterId));
-  const [courses, academicYears] = await Promise.all([
-    load('courses', Object.values(semesters).map((s) => s.courseId)), load('academicYears', Object.values(semesters).map((s) => s.academicYearId))]);
-  const departments = await load('departments', Object.values(courses).map((c) => c.departmentId));
-  return classes.filter((c) => isOpen(c, { departments, courses, academicYears, semesters }, today));
+  const courses = await load('courses', Object.values(semesters).map((s) => s.courseId));
+  const departments = await load('departments', [...Object.values(semesters).map((s) => s.departmentId), ...Object.values(courses).map((c) => c.departmentId)]);
+  return classes.filter((c) => isOpen(c, { departments, courses, semesters }));
 }
 // shortcut: checked in the app, not the rules, so two admins saving the same code in the same second both succeed. Codes are kept in capitals.
 export const employeeCode = (raw) => raw.trim().toUpperCase();
