@@ -71,6 +71,8 @@ const barColor = (b) => (b.pct !== null && b.pct < 75 ? 'bg-bad' : b.pct === nul
 
 // A bar chart of percentages. items: [{ key, label, pct (null = no data), now?, title? }]
 export function Bars({ items, ariaLabel }) {
+  // Empty tracks all look like full bars, so with nothing recorded say so instead.
+  if (items.every((b) => b.pct === null)) return <p className="muted">Nothing recorded in this period yet.</p>;
   return (
     <div className="mt-[18px] flex h-[190px] gap-2.5" role="img" aria-label={ariaLabel}>
       {items.map((b) => (

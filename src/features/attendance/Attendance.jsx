@@ -46,21 +46,27 @@ function StatusButtons({ value, onChange }) {
 
 const PERIODS = [1, 2, 3, 4, 5, 6, 7, 8];
 
+// Subject, section and teacher; an ended class also says since when, so repeated ones can be told apart.
+const classLabel = (a, sections, teacher = true) => [
+  a.subjectName, sections[a.sectionId]?.name ?? 'Section', teacher && a.facultyName,
+].filter(Boolean).join(' · ') + (a.active ? '' : ` (ended${a.createdAt?.toDate ? `, from ${a.createdAt.toDate().toLocaleDateString()}` : ''})`);
+
 function ClassRegister() {
   const { iid, uid, profile, today, now, has } = useCtx();
   const [assignmentId, setAssignmentId] = useState('');
   const [date, setDate] = useState(today());
   const [picked, setPicked] = useState('');
   const assignments = useAsync(async () => {
-    const [classes, slots] = await Promise.all([
+    const [classes, slots, sections] = await Promise.all([
       list(query(tcol(iid, 'teachingAssignments'), where('facultyId', '==', profile.facultyId), where('active', '==', true))),
       // Timetable switched off or not readable: plain periods 1-8.
       has('timetable') ? list(query(tcol(iid, 'timetableSlots'), where('facultyId', '==', profile.facultyId))).catch(() => []) : [],
+      list(tcol(iid, 'sections')),
     ]);
-    return { classes: await openClasses(iid, classes, today()), slots };
+    return { classes: await openClasses(iid, classes, today()), slots, sections: byId(sections) };
   }, [iid]);
   if (assignments.loading) return <Loading />;
-  const { classes, slots } = assignments.data ?? { classes: [], slots: [] };
+  const { classes, slots, sections } = assignments.data ?? { classes: [], slots: [], sections: {} };
   const a = classes.find((x) => x.id === assignmentId);
   const choices = a && date ? periodChoices(slots, a.id, date) : [];
   const period = choices.some((c) => c.value === picked) ? picked : choices.length ? defaultPeriod(choices, date === today(), now().minutes) : '1';
@@ -69,7 +75,7 @@ function ClassRegister() {
       <Alert kind="error">{assignments.error?.message}</Alert>
       <div className="row mb-3">
         <Select label="Class" value={assignmentId} onChange={(v) => { setAssignmentId(v); setPicked(''); }}
-          options={classes.map((x) => ({ value: x.id, label: x.subjectName }))} />
+          options={classes.map((x) => ({ value: x.id, label: classLabel(x, sections, false) }))} />
         <Input label="Date" type="date" max={today()} value={date} onChange={(v) => { setDate(v); setPicked(''); }} />
         <Select label="Period" value={period} onChange={setPicked} options={choices.length ? choices : PERIODS.map((p) => ({ value: String(p), label: String(p) }))} />
       </div>
@@ -189,6 +195,7 @@ function FacultyRegister() {
   const save = () =>
     run(async () => {
       const batch = writeBatch(db);
+      audit(batch, { iid, uid }, 'FACULTY_ATTENDANCE_SAVED', 'facultyAttendance', date, { date, marked: Object.keys(picked).length });
       for (const [facultyId, status] of Object.entries(picked)) {
         batch.set(tdoc(iid, 'facultyAttendance', `${facultyId}_${date}`), {
           facultyId, date, status, markedBy: uid, updatedAt: serverTimestamp(),
@@ -214,12 +221,14 @@ function FacultyRegister() {
               { key: 'name', label: 'Name' },
               { key: 'employeeCode', label: 'Code' },
               { key: 'status', label: 'Status', render: (f) => (
-                <StatusButtons value={picked[f.id] ?? data.saved[f.id]?.status} onChange={(v) => setPicked({ ...picked, [f.id]: v })} />
+                // Pressing the status just chosen takes it back; one already saved can be changed but not cleared.
+                <StatusButtons value={picked[f.id] ?? data.saved[f.id]?.status} onChange={(v) => setPicked(({ [f.id]: now, ...rest }) => (now === v ? rest : { ...rest, [f.id]: v }))} />
               ) },
             ]}
           />
           <div className="row mt-3">
             <Button variant="primary" disabled={busy || !Object.keys(picked).length} onClick={save}>Save faculty attendance</Button>
+            {!Object.keys(picked).length && <span className="muted">Choose Present, Absent or Leave for at least one person to save.</span>}
           </div>
         </>
       )}
@@ -325,7 +334,12 @@ function Reports() {
   const { from, to, fields } = useRange();
   const [find, setFind] = useState('');
   const [lowOnly, setLowOnly] = useState(false);
-  const assignments = useAsync(() => list(tcol(iid, 'teachingAssignments')), [iid]);
+  const assignments = useAsync(async () => {
+    const [rows, sections] = await Promise.all([list(tcol(iid, 'teachingAssignments')), list(tcol(iid, 'sections'))]);
+    const names = byId(sections);
+    // Running classes first, then by subject and section.
+    return rows.map((a) => ({ ...a, label: classLabel(a, names) })).sort((x, y) => Number(y.active) - Number(x.active) || x.label.localeCompare(y.label));
+  }, [iid]);
   const report = useAsync(async () => {
     if (!assignmentId) return null;
     const a = assignments.data.find((x) => x.id === assignmentId);
@@ -358,7 +372,7 @@ function Reports() {
     <>
       <div className="row mb-3">
         <Select label="Class (subject and section)" value={assignmentId} onChange={setAssignmentId}
-          options={(assignments.data ?? []).map((a) => ({ value: a.id, label: `${a.subjectName} — ${a.facultyName}${a.active ? '' : ' (ended)'}` }))} />
+          options={(assignments.data ?? []).map((a) => ({ value: a.id, label: a.label }))} />
         {fields}
         <Input label="Find student" value={find} onChange={setFind} />
         <Button onClick={() => setLowOnly(!lowOnly)} aria-pressed={lowOnly} variant={lowOnly ? 'primary' : undefined}>Under {MIN_ATTENDANCE}% only</Button>

@@ -3,6 +3,7 @@ import { deleteDoc, doc, query, serverTimestamp, setDoc, where, writeBatch } fro
 import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { ROLES, isAdminRole, tcol, tdoc } from '../../lib/tenant';
+import { audit } from '../../lib/audit';
 import { currentEnrollment, generateTimetable, periodTimes, roomKey, slotLocks } from '../../lib/calc';
 import { byId, chunk, list, openFilter } from '../../lib/data';
 import { Alert, Button, Input, Loading, Modal, PageHeader, Select, Table, toOptions, useAction, useAsync, useForm, checkCls } from '../../components/ui';
@@ -99,6 +100,7 @@ function AdminTimetable() {
         {sectionId && <Button variant="primary" onClick={() => setGenerating(true)}>Generate automatically</Button>}
       </div>
       <Alert kind="error">{slots.error?.message}</Alert>
+      {!sectionId && <p className="muted">Choose a section to see and edit its timetable.</p>}
       {sectionId && !slots.loading && (
         <Grid slots={slots.data} onPick={(s) => setEditing({ ...s, sectionId, times: timesOf(slots.data) })} />
       )}
@@ -122,14 +124,14 @@ function NoTeacher({ rows, not }) {
 }
 
 function SlotForm({ slot, onClose }) {
-  const { iid } = useCtx();
+  const { iid, uid } = useCtx();
   const isNew = !slot.id;
   const assignments = useAsync(
     () => list(query(tcol(iid, 'teachingAssignments'), where('sectionId', '==', slot.sectionId), where('active', '==', true))),
     [iid, slot.sectionId],
   );
   const { values, bind } = useForm({
-    assignmentId: '', room: slot.room ?? '', dayOfWeek: String(slot.dayOfWeek), period: String(slot.period),
+    assignmentId: '', room: slot.room ?? '', dayOfWeek: String(slot.dayOfWeek), period: String(slot.period), start: '', end: '',
   });
   const { busy, error, run } = useAction();
   const [confirming, setConfirming] = useState(false);
@@ -141,16 +143,20 @@ function SlotForm({ slot, onClose }) {
       if (values.room.includes('/')) throw new Error('Room names cannot contain "/".');
       const a = byId(assignments.data)[values.assignmentId] ?? (!isNew && { ...slot, id: slot.assignmentId });
       if (!a) throw new Error('Choose a subject and teacher.');
+      // A period nobody has timed yet takes its times from this slot, so every period on the grid ends up with a clock.
+      const times = slot.times[values.period] ?? [values.start, values.end];
+      if (!times[0] || times[1] <= times[0]) throw new Error('Give the period a start time and an end time after it.');
       const next = {
         sectionId: slot.sectionId, subjectId: a.subjectId, subjectName: a.subjectName, facultyId: a.facultyId,
         facultyName: a.facultyName, assignmentId: a.id, dayOfWeek: Number(values.dayOfWeek), period: Number(values.period),
         room: values.room.trim(), roomKey: roomKey(values.room),
-        ...(slot.times[values.period] && { startTime: slot.times[values.period][0], endTime: slot.times[values.period][1] }),
+        startTime: times[0], endTime: times[1],
       };
       const slotRef = isNew ? doc(tcol(iid, 'timetableSlots')) : tdoc(iid, 'timetableSlots', slot.id);
       const oldLocks = isNew ? [] : slotLocks(slot);
       const newLocks = slotLocks(next);
       const batch = writeBatch(db);
+      audit(batch, { iid, uid }, isNew ? 'SLOT_CREATED' : 'SLOT_UPDATED', 'timetableSlots', slotRef.id, { name: `${next.subjectName} — ${next.facultyName}`, when: `${DAYS[next.dayOfWeek - 1]} period ${next.period}` });
       oldLocks.filter((id) => !newLocks.includes(id)).forEach((id) => batch.delete(tdoc(iid, 'timetableLocks', id)));
       newLocks.filter((id) => !oldLocks.includes(id)).forEach((id) =>
         batch.set(tdoc(iid, 'timetableLocks', id), { slotId: slotRef.id, createdAt: serverTimestamp(), updatedAt: serverTimestamp() }));
@@ -168,6 +174,7 @@ function SlotForm({ slot, onClose }) {
   const remove = () =>
     run(async () => {
       const batch = writeBatch(db);
+      audit(batch, { iid, uid }, 'SLOT_DELETED', 'timetableSlots', slot.id, { name: `${slot.subjectName} — ${slot.facultyName}`, when: `${DAYS[slot.dayOfWeek - 1]} period ${slot.period}` });
       slotLocks(slot).forEach((id) => batch.delete(tdoc(iid, 'timetableLocks', id)));
       batch.delete(tdoc(iid, 'timetableSlots', slot.id));
       await batch.commit();
@@ -207,6 +214,10 @@ function SlotForm({ slot, onClose }) {
           <Input label="Room" required {...bind('room')} />
           <Select label="Day" required options={DAYS.map((d, i) => ({ value: String(i + 1), label: d }))} {...bind('dayOfWeek')} />
           <Select label="Period" required options={rowsFor(Object.keys(slot.times).map((p) => ({ period: Number(p) }))).map((p) => ({ value: String(p), label: String(p) }))} {...bind('period')} />
+          {!slot.times[values.period] && <>
+            <Input label="Period starts" type="time" required {...bind('start')} />
+            <Input label="Period ends" type="time" required {...bind('end')} />
+          </>}
         </div>
         <NoTeacher rows={(assignments.data ?? []).filter((a) => a.teacherInactive)} not="offered" />
         {assignments.data?.length === 0 && <Alert kind="info">No active teaching assignments for this section yet. Add one under Academics.</Alert>}
@@ -272,6 +283,13 @@ function DayChange({ slot, onClose }) {
 }
 
 // Builds a week for one section from its active teaching assignments, around everything already booked.
+// Why a class could not be placed, as the generator reports it.
+const WHY = {
+  teacher: (name) => `${name || 'The teacher'} is already booked in most periods. Move one of those classes or choose fewer classes per week.`,
+  room: () => 'No room is free in the periods this section has open. Add another room.',
+  section: () => "This section's periods are full. Choose fewer classes per week or add a period or a day.",
+};
+
 function Generate({ sectionId, onClose }) {
   const { iid } = useCtx();
   const assignments = useAsync(
@@ -368,17 +386,18 @@ function Generate({ sectionId, onClose }) {
     const subject = byId(assignments.data);
     const at = (d, p) => plan.placements.filter((x) => x.dayOfWeek === d && x.period === p);
     const keptAt = (d, p) => plan.kept.filter((x) => x.dayOfWeek === d && x.period === p);
+    const missing = plan.unplaced.reduce((n, u) => n + u.missing, 0);
     return (
       <Modal wide title="Generate timetable" onClose={busy ? () => {} : () => onClose(false)}>
         <Alert kind="error">{error}</Alert>
         {skippedNote}
-        <p><strong>{plan.placements.length}</strong> classes will be added{plan.remove.length > 0 && <>, after removing this section's <strong>{plan.remove.length}</strong> current classes</>}.</p>
         {plan.unplaced.length > 0 && (
           <Alert kind="error">
-            Not everything fits. Free more periods, add another room, or ask for fewer classes per week:
-            <ul>{plan.unplaced.map((u) => <li key={u.id}>{subject[u.id].subjectName}: {u.missing} class{u.missing === 1 ? '' : 'es'} left out</li>)}</ul>
+            Only <strong>{plan.placements.length}</strong> of <strong>{plan.placements.length + missing}</strong> classes could be placed. Saving now leaves the rest out:
+            <ul>{plan.unplaced.map((u) => <li key={u.id}>{subject[u.id].subjectName}: {u.missing} class{u.missing === 1 ? '' : 'es'} left out. {WHY[u.why](subject[u.id].facultyName)}</li>)}</ul>
           </Alert>
         )}
+        <p><strong>{plan.placements.length}</strong> classes will be added{plan.remove.length > 0 && <>, after removing this section's <strong>{plan.remove.length}</strong> current classes</>}.</p>
         <div className="table-wrap">
           <table>
             <thead><tr><th scope="col">Period</th>{values.days.map((d) => <th key={d} scope="col">{DAYS[d - 1]}</th>)}</tr></thead>
@@ -400,7 +419,7 @@ function Generate({ sectionId, onClose }) {
         <div className="modal-actions">
           <Button onClick={() => setPlan(null)} disabled={busy}>Back</Button>
           <Button variant="primary" onClick={save} disabled={busy || !plan.placements.length}>
-            {busy ? progress || 'Saving…' : plan.remove.length ? 'Replace the timetable' : 'Save timetable'}
+            {busy ? progress || 'Saving…' : plan.unplaced.length ? 'Save what fits' : plan.remove.length ? 'Replace the timetable' : 'Save timetable'}
           </Button>
         </div>
       </Modal>

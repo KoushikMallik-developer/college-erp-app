@@ -298,7 +298,7 @@ export function periodTimes(start, end, mins) {
   return Array.from({ length: Math.floor((to - from) / len) }, (_, i) => [clock(from + i * len), clock(from + (i + 1) * len)]);
 }
 
-// Returns { placements: [{ id, dayOfWeek, period, roomKey }], unplaced: [{ id, missing }] }.
+// Returns { placements: [{ id, dayOfWeek, period, roomKey }], unplaced: [{ id, missing, why: 'teacher' | 'room' | 'section' }] }.
 export function generateTimetable({ sectionId, requirements, days, periods, rooms, busy, attempts = 60 }) {
   const cells = days.flatMap((d) => periods.map((p) => [d, p]));
   let best = null;
@@ -338,7 +338,17 @@ export function generateTimetable({ sectionId, requirements, days, periods, room
     if (!best || lost < best.lost) best = { placements, unplaced, lost };
     if (lost === 0) break;
   }
-  return { placements: best.placements, unplaced: best.unplaced };
+  // Say why, judged against what was already taken before this run: the teacher's other sections, no free room, or this section's own periods.
+  const free = (req, test) => cells.filter(([d, p]) => test(d, p, req)).length;
+  const teacherFree = (d, p, r) => !busy.has(`faculty_${r.facultyId}_${d}_${p}`);
+  const bothFree = (d, p, r) => teacherFree(d, p, r) && !busy.has(`section_${sectionId}_${d}_${p}`);
+  const why = (r) => {
+    const t = free(r, teacherFree);
+    if (t < r.perWeek && t < cells.length) return 'teacher'; // some of their periods are taken elsewhere
+    return free(r, (d, p, q) => bothFree(d, p, q) && rooms.some((x) => !busy.has(`room_${x}_${d}_${p}`))) < r.perWeek && free(r, bothFree) >= r.perWeek ? 'room' : 'section';
+  };
+  const byId = Object.fromEntries(requirements.map((r) => [r.id, r]));
+  return { placements: best.placements, unplaced: best.unplaced.map((u) => ({ ...u, why: why(byId[u.id]) })) };
 }
 
 // A cell starting with = + - @ (or tab/CR) would run as a formula in Excel, so it gets a leading apostrophe.

@@ -174,12 +174,19 @@ describe('automatic timetable', () => {
     expect(at(3, 1)).toEqual([]);
   });
 
+  it('says why a class could not be placed: the teacher is busy in other sections', () => {
+    const busy = new Set(Array.from({ length: 28 }, (_, i) => `faculty_f1_${Math.floor(i / 6) + 1}_${(i % 6) + 1}`));
+    const r = generateTimetable({ ...base, busy, requirements: [{ id: 'math', facultyId: 'f1', perWeek: 5 }] });
+    expect(r.unplaced).toEqual([{ id: 'math', missing: r.unplaced[0].missing, why: 'teacher' }]);
+    expect(r.unplaced[0].missing).toBeGreaterThan(0);
+  });
+
   it('uses the next room when the first is taken, and reports what cannot fit', () => {
     const busy = new Set(['room_r1_1_1']);
     const two = generateTimetable({ ...base, rooms: ['r1', 'r2'], busy, requirements: [{ id: 'math', facultyId: 'f1', perWeek: 30 }] });
     expect(two.placements.find((p) => p.dayOfWeek === 1 && p.period === 1)?.roomKey).toBe('r2');
     const full = generateTimetable({ ...base, requirements: [{ id: 'math', facultyId: 'f1', perWeek: 31 }] });
-    expect(full.unplaced).toEqual([{ id: 'math', missing: 1 }]);
+    expect(full.unplaced).toEqual([{ id: 'math', missing: 1, why: 'section' }]);
     expect(full.placements).toHaveLength(30);
   });
 

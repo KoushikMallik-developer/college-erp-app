@@ -9,7 +9,7 @@ import { useAction, useConfirm } from '../components/ui';
 
 // What counts as a person's history: [collection, field that holds their id].
 const HISTORY = {
-  students: ['enrollments', 'studentAttendance', 'studentMarks', 'results', 'submissions', 'fees', 'loans', 'requests'].map((c) => [c, 'studentId']),
+  students: ['studentAttendance', 'studentMarks', 'results', 'submissions', 'fees', 'loans', 'requests'].map((c) => [c, 'studentId']),
   faculty: [...['teachingAssignments', 'timetableSlots', 'timetableChanges', 'classSessions', 'studentAttendance', 'facultyAttendance', 'tasks', 'requests'].map((c) => [c, 'facultyId']),
     ['timetableChanges', 'substituteFacultyId']],
 };
@@ -17,8 +17,10 @@ const HISTORY = {
 // Deletes a student or faculty member added by mistake. Anyone with history stays, to be deactivated instead.
 // shortcut: the history check is in the app, not in the rules, so a record saved in the same second is missed.
 export async function removePerson({ iid, uid, has }, kind, p) {
-  const found = await Promise.all(HISTORY[kind].map(async ([name, field]) =>
-    ((await list(query(tcol(iid, name), where(field, '==', p.id), limit(1)))).length ? name : null)));
+  // A withdrawn enrollment is not history by itself (deactivating a student withdraws them); it goes with the student.
+  const enrollments = kind === 'students' ? await list(query(tcol(iid, 'enrollments'), where('studentId', '==', p.id))) : [];
+  const found = await Promise.all([enrollments.some((e) => e.status !== 'WITHDRAWN') ? 'enrollments' : null,
+    ...HISTORY[kind].map(async ([name, field]) => ((await list(query(tcol(iid, name), where(field, '==', p.id), limit(1)))).length ? name : null))]);
   if ((await list(query(tcol(iid, kind, p.id, 'documents'), limit(1)))).length) found.push('documents');
   const used = [...new Set(found.filter(Boolean).map((name) => {
     const [, label = name, feature] = DATASETS.find(([c]) => c === name) ?? [];
@@ -35,6 +37,7 @@ export async function removePerson({ iid, uid, has }, kind, p) {
   // A login cannot be removed from the browser, only blocked. `deleted` lets the same email be used again.
   logins.forEach((id) => batch.update(doc(db, 'users', id), { active: false, deleted: true, auditId: note(), updatedAt: serverTimestamp() }));
   if (!logins.length) note();
+  enrollments.forEach((e) => batch.delete(tdoc(iid, 'enrollments', e.id)));
   batch.delete(tdoc(iid, kind, p.id));
   if (student) batch.delete(tdoc(iid, 'enrollmentNumberIndex', p.enrollmentKey));
   await batch.commit();
@@ -46,7 +49,7 @@ export function useRemovePerson(kind, onDone) {
   const { busy, error, run } = useAction();
   const confirm = useConfirm();
   const ask = (p) => confirm.ask(
-    { title: `Delete ${p.name}?`, body: 'The record is removed for good and their login is blocked. Only someone with no history can be deleted.', label: 'Delete' },
+    { title: `Delete ${p.name}?`, body: 'The record is removed for good and their login is blocked. Only someone with no history (no attendance, marks, fees and so on) can be deleted.', label: 'Delete' },
     () => run(async () => { await removePerson(ctx, kind, p); onDone(); }),
   );
   return { ask, busy, error, dialog: confirm.dialog };

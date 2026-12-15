@@ -1,19 +1,23 @@
 import { useState } from 'react';
-import { addDoc, deleteDoc, limit, orderBy, query, serverTimestamp, where, writeBatch } from 'firebase/firestore';
+import { doc, limit, orderBy, query, serverTimestamp, where, writeBatch } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { tcol, tdoc } from '../../lib/tenant';
+import { audit } from '../../lib/audit';
 import { byId, list, openFilter } from '../../lib/data';
 import { DATASETS } from '../../lib/backup';
-import { Alert, Button, Input, Loading, Modal, Select, Table, useAction, useAsync, useForm, useConfirm } from '../../components/ui';
+import { Alert, Badge, Button, Input, Loading, Modal, Select, Table, useAction, useAsync, useForm, useConfirm, checkCls } from '../../components/ui';
 
 // config: { collection, singular, fields: [{ name, label, type?, ref?, options?, required?, hint? }], columns: [name...],
 //   usedBy: [[collection, field]] - a record that any of these point at cannot be deleted,
 //   copiedTo?: { collection, by, fields } - records holding their own copy of these fields, updated with this one,
-//   onSaved?: (iid, id, data, today) - runs after an edit, for copies that need more than copiedTo }
+//   onSaved?: (iid, id, data, today, isNew) - runs after a save, for copies that need more than copiedTo,
+//   unique?: [field] - another record cannot hold the same value (capitals ignored),
+//   check?: (data, lookups) - returns a message when the values do not make sense together; field.min is the lowest number }
 export default function CrudPage({ config }) {
-  const { iid, today, has } = useCtx();
+  const { iid, uid, today, has } = useCtx();
   const [editing, setEditing] = useState(null);
+  const [showOld, setShowOld] = useState(false);
   const action = useAction();
   const confirm = useConfirm();
   const refs = config.fields.filter((f) => f.ref);
@@ -34,6 +38,9 @@ export default function CrudPage({ config }) {
     if (f.type === 'bool') return row[f.name] ? 'Yes' : 'No';
     return row[f.name] ?? '';
   };
+  const hasStatus = config.fields.some((f) => f.name === 'status');
+  // Retired records stay out of the way, as in every dropdown; the box brings them back.
+  const rows = hasStatus && !showOld ? data.rows.filter((r) => r.status !== 'INACTIVE') : data.rows;
   const colFields = config.fields.filter((f) => config.columns.includes(f.name));
 
   // shortcut: checked here, not in the rules, so a record linked in the same instant by another admin is missed.
@@ -46,10 +53,16 @@ export default function CrudPage({ config }) {
       return feature && !has(feature) ? 'other records' : label.toLowerCase();
     }))];
     if (users.length) {
-      const instead = config.fields.some((f) => f.name === 'status') ? ' Make it inactive instead.' : '';
+      // An already inactive record is hidden everywhere, so tell the admin what still holds it instead of asking again.
+      const instead = !hasStatus ? '' : r.status === 'INACTIVE'
+        ? ` It is already inactive and hidden from new records. To delete it, first delete or move its ${users.join(', ')}.`
+        : ' Make it inactive instead.';
       throw new Error(`This ${config.singular} is used by ${users.join(', ')}, so it cannot be deleted.${instead}`);
     }
-    await deleteDoc(tdoc(iid, config.collection, r.id));
+    const batch = writeBatch(db);
+    audit(batch, { iid, uid }, `${config.singular.toUpperCase().replaceAll(' ', '_')}_DELETED`, config.collection, r.id, { name: r.name ?? r.label });
+    batch.delete(tdoc(iid, config.collection, r.id));
+    await batch.commit();
     reload();
   });
 
@@ -58,10 +71,12 @@ export default function CrudPage({ config }) {
       <Alert kind="error">{action.error}</Alert>
       <div className="row mb-3">
         <Button variant="primary" onClick={() => setEditing({})}>Add {config.singular}</Button>
+        {hasStatus && <label className={checkCls}><input type="checkbox" checked={showOld} onChange={(e) => setShowOld(e.target.checked)} /> Show inactive</label>}
       </div>
       <Table
-        rows={data.rows}
-        columns={colFields.map((f) => ({ key: f.name, label: f.label, text: (r) => show(r, f), render: (r) => show(r, f) }))}
+        rows={rows}
+        empty={`No ${config.singular} to show.`}
+        columns={colFields.map((f) => ({ key: f.name, label: f.label, text: (r) => show(r, f), render: (r) => (f.name === 'status' && r.status ? <Badge kind={r.status === 'ACTIVE' ? 'ok' : 'bad'}>{r.status}</Badge> : show(r, f)) }))}
         actions={(r) => (
           <>
             <Button small onClick={() => setEditing(r)}>Edit</Button>{' '}
@@ -74,6 +89,7 @@ export default function CrudPage({ config }) {
         <RecordForm
           config={config}
           record={editing}
+          rows={data.rows}
           lookups={data.lookups}
           open={data.open}
           onClose={(saved) => { setEditing(null); if (saved) reload(); }}
@@ -83,8 +99,8 @@ export default function CrudPage({ config }) {
   );
 }
 
-function RecordForm({ config, record, lookups, open, onClose }) {
-  const { iid, today } = useCtx();
+function RecordForm({ config, record, rows, lookups, open, onClose }) {
+  const { iid, uid, today } = useCtx();
   const initial = Object.fromEntries(config.fields.map((f) => [f.name, record[f.name] ?? f.default ?? '']));
   const { values, bind } = useForm(initial);
   const { busy, error, run } = useAction();
@@ -104,10 +120,21 @@ function RecordForm({ config, record, lookups, open, onClose }) {
         const src = lookups[f.name][data[f.name]];
         if (src && f.copy) for (const [to, from] of Object.entries(f.copy)) data[to] = src[from];
       }
-      if (!record.id) await addDoc(tcol(iid, config.collection), { ...data, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
-      else {
-        const batch = writeBatch(db);
-        batch.update(tdoc(iid, config.collection, record.id), { ...data, updatedAt: serverTimestamp() });
+      for (const name of config.unique ?? []) {
+        const same = rows.find((r) => r.id !== record.id && String(r[name] ?? '').toLowerCase() === String(data[name]).toLowerCase());
+        if (same) throw new Error(`Another ${config.singular} (${same.name ?? same.label}) already has the ${config.fields.find((f) => f.name === name).label.toLowerCase()} ${data[name]}.`);
+      }
+      const problem = config.check?.(data, lookups);
+      if (problem) throw new Error(problem);
+      const ref = record.id ? tdoc(iid, config.collection, record.id) : doc(tcol(iid, config.collection));
+      const batch = writeBatch(db);
+      audit(batch, { iid, uid }, `${config.singular.toUpperCase().replaceAll(' ', '_')}_${record.id ? 'UPDATED' : 'CREATED'}`, config.collection, ref.id, { name: data.name ?? data.label });
+      if (!record.id) {
+        batch.set(ref, { ...data, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+        await batch.commit();
+        await config.onSaved?.(iid, ref.id, data, today(), true);
+      } else {
+        batch.update(ref, { ...data, updatedAt: serverTimestamp() });
         if (config.copiedTo) {
           const { collection, by, fields } = config.copiedTo;
           const copy = Object.fromEntries(fields.map((name) => [name, data[name]]));
@@ -117,7 +144,7 @@ function RecordForm({ config, record, lookups, open, onClose }) {
         }
         await batch.commit();
         // On every save, not only on a change, so saving again repairs copies that are already stale.
-        await config.onSaved?.(iid, record.id, data, today());
+        await config.onSaved?.(iid, record.id, data, today(), false);
       }
       onClose(true);
     });
@@ -150,6 +177,8 @@ function RecordForm({ config, record, lookups, open, onClose }) {
                 label={f.label}
                 hint={f.hint}
                 type={f.type ?? 'text'}
+                min={f.min}
+                step={f.step}
                 required={f.required !== false}
                 {...bind(f.name)}
               />

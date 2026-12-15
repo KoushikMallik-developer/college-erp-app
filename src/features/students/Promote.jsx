@@ -75,6 +75,7 @@ export default function Promote({ onClose }) {
             <Select label="From" options={sections.map((s) => ({ value: s.id, label: s.label }))} value={from} onChange={pick} />
             <Select label="To" options={sections.filter((s) => s.open && s.id !== from).map((s) => ({ value: s.id, label: s.label }))} value={to} onChange={setTo} />
           </div>
+          {!sections.some((s) => s.open && s.id !== from) && <Alert kind="info">There is no other open section to move students into. Add the next semester and its sections under Academics first.</Alert>}
           {from && students && <p>{students.length} active {students.length === 1 ? 'student' : 'students'} will move.</p>}
           <div className="modal-actions">
             <Button onClick={() => onClose(Boolean(done))}>Close</Button>

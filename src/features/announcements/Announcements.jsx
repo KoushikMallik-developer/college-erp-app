@@ -1,11 +1,15 @@
 import { useState } from 'react';
-import { addDoc, deleteDoc, limit, orderBy, query, serverTimestamp, updateDoc, where } from 'firebase/firestore';
+import { doc, limit, orderBy, query, serverTimestamp, where, writeBatch } from 'firebase/firestore';
+import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { ROLES, isAdminRole, tcol, tdoc } from '../../lib/tenant';
+import { audit } from '../../lib/audit';
 import { list } from '../../lib/data';
 import { Alert, Badge, Button, Input, Loading, Modal, PageHeader, Textarea, useAction, useAsync, useConfirm, useForm } from '../../components/ui';
 
 const AUDIENCES = [ROLES.COLLEGE_ADMIN, ROLES.FACULTY, ROLES.STUDENT];
+const AUDIENCE_NAME = { [ROLES.COLLEGE_ADMIN]: 'College admins', [ROLES.FACULTY]: 'Faculty', [ROLES.STUDENT]: 'Students' };
+const posted = (a) => a.publishedAt?.toDate?.().toLocaleDateString() ?? '';
 
 // audienceRoles only filters what each screen shows; it is not an access control.
 export function AnnouncementList({ limitTo = 50 }) {
@@ -21,6 +25,7 @@ export function AnnouncementList({ limitTo = 50 }) {
   return mine.map((a) => (
     <article key={a.id} style={{ marginBottom: 12 }}>
       <h3>{a.title}</h3>
+      <p className="muted mt-0">{posted(a)}</p>
       <p style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{a.body}</p>
     </article>
   ));
@@ -33,7 +38,7 @@ export default function Announcements() {
 }
 
 function AdminAnnouncements() {
-  const { iid } = useCtx();
+  const { iid, uid } = useCtx();
   const [editing, setEditing] = useState(null);
   const { data, loading, error, reload } = useAsync(() => list(query(tcol(iid, 'announcements'), orderBy('publishedAt', 'desc'), limit(50))), [iid]);
   const action = useAction();
@@ -41,13 +46,20 @@ function AdminAnnouncements() {
 
   const toggle = (a) =>
     action.run(async () => {
-      await updateDoc(tdoc(iid, 'announcements', a.id), { status: a.status === 'PUBLISHED' ? 'ARCHIVED' : 'PUBLISHED', updatedAt: serverTimestamp() });
+      const publish = a.status !== 'PUBLISHED';
+      const batch = writeBatch(db);
+      audit(batch, { iid, uid }, publish ? 'ANNOUNCEMENT_PUBLISHED' : 'ANNOUNCEMENT_ARCHIVED', 'announcements', a.id, { title: a.title });
+      batch.update(tdoc(iid, 'announcements', a.id), { status: publish ? 'PUBLISHED' : 'ARCHIVED', updatedAt: serverTimestamp() });
+      await batch.commit();
       reload();
     });
 
   const remove = (a) =>
     action.run(async () => {
-      await deleteDoc(tdoc(iid, 'announcements', a.id));
+      const batch = writeBatch(db);
+      audit(batch, { iid, uid }, 'ANNOUNCEMENT_DELETED', 'announcements', a.id, { title: a.title });
+      batch.delete(tdoc(iid, 'announcements', a.id));
+      await batch.commit();
       reload();
     });
 
@@ -70,7 +82,7 @@ function AdminAnnouncements() {
             </div>
           </div>
           <p className="whitespace-pre-wrap">{a.body}</p>
-          <p className="muted">For: {a.audienceRoles?.length ? a.audienceRoles.join(', ') : 'everyone'}</p>
+          <p className="muted">For: {a.audienceRoles?.length ? a.audienceRoles.map((r) => AUDIENCE_NAME[r] ?? r).join(', ') : 'everyone'} · posted {posted(a)}</p>
         </div>
       ))}
       {!loading && !data.length && <p className="muted">No announcements yet.</p>}
@@ -91,8 +103,13 @@ function Editor({ a, onClose }) {
     e.preventDefault();
     run(async () => {
       const data = { title: values.title.trim(), body: values.body.trim(), audienceRoles: values.audienceRoles, updatedAt: serverTimestamp() };
-      if (a.id) await updateDoc(tdoc(iid, 'announcements', a.id), data);
-      else await addDoc(tcol(iid, 'announcements'), { ...data, status: 'PUBLISHED', publishedAt: serverTimestamp(), createdBy: uid, createdAt: serverTimestamp() });
+      if (!data.body) throw new Error('Please write a message, not only spaces.');
+      const ref = a.id ? tdoc(iid, 'announcements', a.id) : doc(tcol(iid, 'announcements'));
+      const batch = writeBatch(db);
+      audit(batch, { iid, uid }, a.id ? 'ANNOUNCEMENT_UPDATED' : 'ANNOUNCEMENT_PUBLISHED', 'announcements', ref.id, { title: data.title });
+      if (a.id) batch.update(ref, data);
+      else batch.set(ref, { ...data, status: 'PUBLISHED', publishedAt: serverTimestamp(), createdBy: uid, createdAt: serverTimestamp() });
+      await batch.commit();
       onClose(true);
     });
   };

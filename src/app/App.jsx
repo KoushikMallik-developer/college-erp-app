@@ -5,7 +5,7 @@ import BrandMark from '../components/BrandMark';
 import StudentClass from '../components/StudentClass';
 import { useCtx } from './AuthProvider';
 import LiveProvider from './LiveProvider';
-import { Loading, Spinner, iconBtn, iconBtnBase } from '../components/ui';
+import { Alert, Loading, Spinner, iconBtn, iconBtnBase } from '../components/ui';
 import ErrorBoundary from '../components/ErrorBoundary';
 import Bell from '../components/Bell';
 import SearchPalette from '../components/SearchPalette';
@@ -181,7 +181,7 @@ function Shell() {
               {!admin && <Route path="/profile" element={<Profile />} />}
             </>
           )}
-          <Route path="*" element={<Navigate to="/dashboard" replace />} />
+          <Route path="*" element={<><Alert kind="error">That page does not exist.</Alert><Link to="/dashboard">Go to the dashboard</Link></>} />
         </Routes>}
         </Suspense>
         </ErrorBoundary>

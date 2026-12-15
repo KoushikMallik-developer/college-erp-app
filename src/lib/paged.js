@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLive } from './liveContext';
 import { getDocs, limit, query, startAfter } from 'firebase/firestore';
 
-export const PAGE = 25;
+export const PAGE = 15;
 
 // Cursor pagination. build() returns the base query (filters + stable ordering).
 export function usePaged(build, deps) {

@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
+import { doc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { useCtx } from '../../app/AuthProvider';
 import { db } from '../../lib/firebase';
 import { DEFAULT_SCALE, docRows, parseGradeScale, toCsv, validTimeZone } from '../../lib/calc';
+import { audit } from '../../lib/audit';
 import { list } from '../../lib/data';
 import { DATASETS } from '../../lib/backup';
 import { tcol } from '../../lib/tenant';
@@ -55,7 +56,7 @@ function Backup() {
 }
 
 function EditSettings({ info, onClose }) {
-  const { iid, has } = useCtx();
+  const { iid, uid, has } = useCtx();
   const { values, bind } = useForm({
     name: info.name ?? '', address: info.address ?? '', contact: info.contact ?? '', timezone: info.timezone ?? '',
     gradeScale: info.academicSettings?.gradeScale ?? '',
@@ -68,8 +69,11 @@ function EditSettings({ info, onClose }) {
       const scale = values.gradeScale.trim();
       if (scale && !parseGradeScale(scale)) throw new Error('Grade points look like 90:10, 80:9, 70:8 (a minimum percentage, a colon, the points; no repeats).');
       const { gradeScale, ...rest } = values;
-      const next = { ...rest, timezone: values.timezone.trim(), academicSettings: { gradeScale: scale } };
-      await updateDoc(doc(db, 'institutions', iid), { ...next, updatedAt: serverTimestamp() });
+      const next = { name: rest.name.trim(), address: rest.address.trim(), contact: rest.contact.trim(), timezone: values.timezone.trim(), academicSettings: { gradeScale: scale } };
+      const batch = writeBatch(db);
+      audit(batch, { iid, uid }, 'SETTINGS_UPDATED', 'institutions', iid, { name: next.name });
+      batch.update(doc(db, 'institutions', iid), { ...next, updatedAt: serverTimestamp() });
+      await batch.commit();
       onClose(next);
     });
   };
@@ -81,7 +85,8 @@ function EditSettings({ info, onClose }) {
           <Input label="College name" required {...bind('name')} />
           <Input label="Address" {...bind('address')} />
           <Input label="Contact" {...bind('contact')} />
-          <Input label="Time zone" hint="Attendance dates use this time zone" required {...bind('timezone')} />
+          <Input label="Time zone" hint="Attendance dates use this time zone. Start typing to search, for example Asia/Kolkata." required list="time-zones" {...bind('timezone')} />
+          <datalist id="time-zones">{(Intl.supportedValuesOf?.('timeZone') ?? []).map((z) => <option key={z} value={z} />)}</datalist>
           {has('exams') && <Input label="Grade points" hint="Minimum percentage:points, highest first. Blank = 90:10, 80:9, 70:8, 60:7, 50:6, 40:5" {...bind('gradeScale')} />}
         </div>
         <div className="row">

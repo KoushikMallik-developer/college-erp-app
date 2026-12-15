@@ -35,10 +35,15 @@ export function Field({ label, hint, children }) {
   );
 }
 
-export function Input({ label, hint, value, onChange, ...rest }) {
+// The browser's "required" accepts spaces, so a required text box also needs one real character, a phone box only
+// phone characters, and a date box a four-digit year (otherwise typing 01-01-2026 makes the year 12026).
+const BLANK = { pattern: '.*\\S.*', title: 'Please enter some text, not only spaces.' };
+const PHONE = { pattern: '[0-9+ \\(\\)\\-]{7,20}', title: 'Digits only (a leading + and spaces are fine), 7 to 20 characters.' };
+export function Input({ label, hint, value, onChange, type, required, ...rest }) {
+  const rules = type === 'tel' ? PHONE : type === 'date' ? { max: '9999-12-31' } : (!type || type === 'text') && required ? BLANK : {};
   return (
     <Field label={label} hint={hint}>
-      <input value={value ?? ''} onChange={(e) => onChange(e.target.value)} {...rest} />
+      <input value={value ?? ''} onChange={(e) => onChange(e.target.value)} type={type} required={required} {...rules} {...rest} />
     </Field>
   );
 }
@@ -212,7 +217,7 @@ export function useConfirm() {
   return { ask, dialog };
 }
 
-const SIZES = [10, 25, 50, 100];
+const SIZES = [15, 25, 50, 100];
 const plainValue = (v) => (typeof v === 'string' || typeof v === 'number' ? v : undefined);
 // What to sort and search a column by: its text(row) if it has one, else the stored value unless render changes what is shown.
 const valueOf = (c, r) => (c.text ? c.text(r) : c.render ? undefined : plainValue(r[c.key]));
@@ -225,11 +230,15 @@ export function Empty({ children }) {
   return <div className="grid justify-items-center gap-2 rounded-md border border-dashed border-field bg-card px-4 py-10 text-center text-muted"><Inbox size={28} /><p className="m-0">{children}</p></div>;
 }
 
-export function Table({ columns, rows = [], empty = 'Nothing here yet.', actions, plain }) {
+// `plain` shows every row as given (registers and entry sheets). `paged` keeps it plain but 15 rows to a page; `more` and
+// `onMore` are for a list the server hands out in parts: Next on the last page fetches the next part.
+export function Table({ columns, rows = [], empty = 'Nothing here yet.', actions, plain, paged, more, onMore }) {
   const [sort, setSort] = useState({ key: '', dir: 1 });
   const [text, setText] = useState('');
-  const [size, setSize] = useState(25);
+  const [size, setSize] = useState(SIZES[0]);
   const [page, setPage] = useState(0);
+  const [fetching, setFetching] = useState(false); // a second click while the next part loads would fetch it twice
+  const [fetchError, setFetchError] = useState('');
   const shown = useMemo(() => {
     if (plain) return rows;
     const q = text.trim().toLowerCase();
@@ -248,7 +257,7 @@ export function Table({ columns, rows = [], empty = 'Nothing here yet.', actions
 
   const last = Math.max(0, Math.ceil(shown.length / size) - 1);
   const at = Math.min(page, last);
-  const visible = plain ? shown : shown.slice(at * size, at * size + size);
+  const visible = plain && !paged ? shown : shown.slice(at * size, at * size + size);
   const sortable = (c) => !plain && rows.some((r) => valueOf(c, r) !== undefined);
   const flip = (key) => { setSort((v) => ({ key, dir: v.key === key ? -v.dir : 1 })); setPage(0); };
   return (
@@ -281,14 +290,24 @@ export function Table({ columns, rows = [], empty = 'Nothing here yet.', actions
           </tbody>
         </table>
       </div>
-      {!plain && shown.length > Math.min(...SIZES) && (
+      <Alert kind="error">{at >= last && fetchError}</Alert>
+      {(paged ? shown.length > size || at > 0 || more : !plain && shown.length > Math.min(...SIZES)) && (
         <div className="flex flex-wrap items-center justify-end gap-2.5 px-0.5 py-3">
-          <span className="muted mr-auto">{shown.length ? `${at * size + 1}–${Math.min(shown.length, at * size + size)} of ${shown.length}` : '0 rows'}</span>
-          <select aria-label="Rows per page" className="min-h-8 w-auto py-1 pr-7 pl-2 text-xs [background-position:calc(100%-14px)_50%,calc(100%-9px)_50%]" value={size} onChange={(e) => { setSize(Number(e.target.value)); setPage(0); }}>
-            {SIZES.map((n) => <option key={n} value={n}>{n} per page</option>)}
-          </select>
+          <span className="muted mr-auto">{shown.length ? `${at * size + 1}–${Math.min(shown.length, at * size + size)} of ${shown.length}${more ? '+' : ''}` : '0 rows'}</span>
+          {!plain && (
+            <select aria-label="Rows per page" className="min-h-8 w-auto py-1 pr-7 pl-2 text-xs [background-position:calc(100%-14px)_50%,calc(100%-9px)_50%]" value={size} onChange={(e) => { setSize(Number(e.target.value)); setPage(0); }}>
+              {SIZES.map((n) => <option key={n} value={n}>{n} per page</option>)}
+            </select>
+          )}
           <Button small disabled={at === 0} onClick={() => setPage(at - 1)}>Previous</Button>
-          <Button small disabled={at >= last} onClick={() => setPage(at + 1)}>Next</Button>
+          <Button small disabled={fetching || (at >= last && !more)} onClick={async () => {
+            if (at >= last) {
+              setFetching(true); setFetchError('');
+              try { await onMore(); } catch (e) { setFetchError(e.message); setFetching(false); return; }
+              setFetching(false);
+            }
+            setPage(at + 1);
+          }}>{fetching ? 'Loading…' : 'Next'}</Button>
         </div>
       )}
     </>

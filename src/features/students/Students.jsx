@@ -47,7 +47,7 @@ export default function Students() {
         />
       </div>
       <Alert kind="error">{page.error?.message || del.error}</Alert>
-      <Table plain
+      <Table plain paged more={page.more} onMore={page.loadMore}
         rows={page.rows}
         empty={page.loading ? 'Loading…' : 'No students found.'}
         columns={[
@@ -65,7 +65,6 @@ export default function Students() {
       />
       {del.dialog}
       {editing && <EditStudent s={editing} onClose={(saved) => { setEditing(null); if (saved) page.reload(); }} />}
-      {page.more && <div className="row mt-3"><Button onClick={page.loadMore}>Load more</Button></div>}
       {tool === 'import' && <ImportStudents onClose={(saved) => { setTool(null); if (saved) page.reload(); }} />}
       {tool === 'promote' && <Promote onClose={() => setTool(null)} />}
       {creating && <CreateStudent onClose={(saved) => { setCreating(false); if (saved) page.reload(); }} />}
@@ -95,7 +94,7 @@ async function saveStudent({ iid, uid }, values, uids) {
     phone: values.phone.trim(), admissionDate: values.admissionDate, departmentId: values.departmentId,
     courseId: values.courseId, status: 'ACTIVE', ...stamps,
   });
-  const auditId = audit(batch, { iid, uid }, 'STUDENT_CREATED', 'students', studentRef.id, { enrollmentNumber: number });
+  const auditId = audit(batch, { iid, uid }, 'STUDENT_CREATED', 'students', studentRef.id, { name: values.name.trim(), enrollmentNumber: number });
   if (loginUid) {
     batch.set(doc(db, 'users', loginUid), {
       institutionId: iid, role: 'STUDENT', displayName: values.name.trim(), email, studentId: studentRef.id,
@@ -119,10 +118,13 @@ async function joinable(iid, today) {
   return { departments: departments.filter(open), courses: courses.filter(open) };
 }
 
+// A course belongs to one department, so the dropdown shows only the chosen department's courses.
+const coursesOf = (refs, departmentId) => (refs?.courses ?? []).filter((c) => c.departmentId === departmentId);
+
 function CreateStudent({ onClose }) {
   const { iid, uid, today } = useCtx();
   const refs = useAsync(() => joinable(iid, today()), [iid]);
-  const { values, bind } = useForm({
+  const { values, bind, set } = useForm({
     enrollmentNumber: '', name: '', email: '', phone: '', admissionDate: '', departmentId: '', courseId: '', login: true,
   });
   const { busy, error, run } = useAction();
@@ -131,6 +133,7 @@ function CreateStudent({ onClose }) {
   const submit = (e) => {
     e.preventDefault();
     run(async () => {
+      if (values.login && !values.email.trim()) throw new Error('Add an email to create a login, or untick the box. You can also add a login later from their profile.');
       await saveStudent({ iid, uid }, values, uidCache.current);
       onClose(true);
     });
@@ -144,10 +147,10 @@ function CreateStudent({ onClose }) {
           <Input label="Enrollment number" required {...bind('enrollmentNumber')} />
           <Input label="Full name" required {...bind('name')} />
           <Input label="Email" type="email" {...bind('email')} />
-          <Input label="Phone" {...bind('phone')} />
+          <Input label="Phone" type="tel" {...bind('phone')} />
           <Input label="Admission date" type="date" required {...bind('admissionDate')} />
-          <Select label="Department" required options={toOptions(refs.data?.departments ?? [])} {...bind('departmentId')} />
-          <Select label="Course" required options={toOptions(refs.data?.courses ?? [])} {...bind('courseId')} />
+          <Select label="Department" required options={toOptions(refs.data?.departments ?? [])} value={values.departmentId} onChange={(v) => set((s) => ({ ...s, departmentId: v, courseId: '' }))} />
+          <Select label="Course" required options={toOptions(coursesOf(refs.data, values.departmentId))} {...bind('courseId')} />
         </div>
         <label style={{ display: 'flex', gap: 8, margin: '12px 0' }}>
           <input type="checkbox" className="min-h-5 w-5" checked={values.login} onChange={(e) => bind('login').onChange(e.target.checked)} />
@@ -165,7 +168,7 @@ function CreateStudent({ onClose }) {
 function ImportStudents({ onClose }) {
   const { iid, uid, today } = useCtx();
   const refs = useAsync(() => joinable(iid, today()), [iid]);
-  const { values, bind } = useForm({ departmentId: '', courseId: '', login: true });
+  const { values, bind, set } = useForm({ departmentId: '', courseId: '', login: true });
   const uids = useRef({});
   return (
     <ImportCsv
@@ -178,8 +181,8 @@ function ImportStudents({ onClose }) {
       }}
     >
       <div className="form-grid">
-        <Select label="Department (for every row)" required options={toOptions(refs.data?.departments ?? [])} {...bind('departmentId')} />
-        <Select label="Course (for every row)" required options={toOptions(refs.data?.courses ?? [])} {...bind('courseId')} />
+        <Select label="Department (for every row)" required options={toOptions(refs.data?.departments ?? [])} value={values.departmentId} onChange={(v) => set((s) => ({ ...s, departmentId: v, courseId: '' }))} />
+        <Select label="Course (for every row)" required options={toOptions(coursesOf(refs.data, values.departmentId))} {...bind('courseId')} />
       </div>
       <label style={{ display: 'flex', gap: 8, margin: '12px 0' }}>
         <input type="checkbox" className="min-h-5 w-5" checked={values.login} onChange={(e) => bind('login').onChange(e.target.checked)} />

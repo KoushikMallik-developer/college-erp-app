@@ -18,11 +18,36 @@ const mount = async (props) => {
 };
 const names = (el) => [...el.querySelectorAll('tbody tr td:first-child')].map((td) => td.textContent);
 
-it('shows 25 rows per page and moves to the next page', async () => {
+it('shows 15 rows per page and moves to the next page', async () => {
   const el = await mount();
-  expect(names(el)).toHaveLength(25);
+  expect(names(el)).toHaveLength(15);
   await act(() => [...el.querySelectorAll('button')].find((b) => b.textContent === 'Next').click());
-  expect(names(el)).toEqual(['Name 25', 'Name 26', 'Name 27', 'Name 28', 'Name 29']);
+  expect(names(el)).toHaveLength(15);
+  expect(names(el)[0]).toBe('Name 15');
+});
+
+it('a paged list from the server fetches the next part when Next is pressed on its last page', async () => {
+  let more = true;
+  const onMore = async () => { more = false; await act(() => root.render(h(Table, { columns, rows: [...rows, { id: 'x', name: 'Name 30', n: 30 }], plain: true, paged: true }))); };
+  const el = await mount({ rows: rows.slice(0, 15), plain: true, paged: true, more, onMore });
+  expect(names(el)).toHaveLength(15);
+  await act(() => [...el.querySelectorAll('button')].find((b) => b.textContent === 'Next').click());
+  expect(names(el)[0]).toBe('Name 15');
+});
+
+it('Next waits while the next part loads, so a double click fetches it once, and a failed fetch shows its error', async () => {
+  let calls = 0, release;
+  const slow = () => { calls++; return new Promise((r) => { release = r; }); };
+  const el = await mount({ rows: rows.slice(0, 15), plain: true, paged: true, more: true, onMore: slow });
+  const next = () => [...el.querySelectorAll('button')].find((b) => /^(Next|Loading…)$/.test(b.textContent));
+  await act(() => next().click());
+  await act(() => next().click());
+  expect(calls).toBe(1);
+  expect(next().disabled).toBe(true);
+  await act(async () => release());
+  const failing = await mount({ rows: rows.slice(0, 15), plain: true, paged: true, more: true, onMore: async () => { throw new Error('offline'); } });
+  await act(() => [...failing.querySelectorAll('button')].find((b) => b.textContent === 'Next').click());
+  expect(failing.textContent).toContain('offline');
 });
 
 it('sorts a column both ways when its heading is clicked', async () => {

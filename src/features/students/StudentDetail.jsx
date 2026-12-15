@@ -22,7 +22,7 @@ export default function StudentDetail() {
 
   if (loading) return <Loading />;
   if (error) return <Alert kind="error">{error.message}</Alert>;
-  if (!s) return <Alert kind="error">Student not found.</Alert>;
+  if (!s) return <><Alert kind="error">Student not found.</Alert><Link to="/students">Back to students</Link></>;
   return (
     <>
       <PageHeader title={s.name}>
@@ -107,6 +107,7 @@ function ParentLogin({ s }) {
 function Profile({ s, reload }) {
   const { iid, uid } = useCtx();
   const [editing, setEditing] = useState(false);
+  const [login, setLogin] = useState(false);
   const { busy, error, done, run } = useAction();
   const confirm = useConfirm();
   const navigate = useNavigate();
@@ -116,7 +117,7 @@ function Profile({ s, reload }) {
   const setActive = (active) =>
     run(async () => {
       const batch = writeBatch(db);
-      const auditId = audit(batch, { iid, uid }, active ? 'STUDENT_REACTIVATED' : 'STUDENT_DEACTIVATED', 'students', s.id, {});
+      const auditId = audit(batch, { iid, uid }, active ? 'STUDENT_REACTIVATED' : 'STUDENT_DEACTIVATED', 'students', s.id, { name: s.name });
       batch.update(tdoc(iid, 'students', s.id), { status: active ? 'ACTIVE' : 'INACTIVE', updatedAt: serverTimestamp() });
       if (s.uid) batch.update(doc(db, 'users', s.uid), { active, updatedAt: serverTimestamp(), auditId });
       if (!active) {
@@ -140,11 +141,49 @@ function Profile({ s, reload }) {
           : <Button disabled={busy} onClick={() => confirm.ask({ title: `Reactivate ${s.name}?`, body: 'Their login works again. You will need to enroll them in a class again.', label: 'Reactivate', danger: false }, () => setActive(true))}>Reactivate</Button>}
         <Button variant="danger" disabled={busy || del.busy} onClick={() => del.ask(s)}>Delete</Button>
       </div>
-      {!s.uid && <p className="muted">This student has no login.</p>}
+      {!s.uid && <p className="muted">This student has no login.{s.status === 'ACTIVE' && <> <Button small onClick={() => setLogin(true)}>Create a login</Button></>}</p>}
+      {login && <GiveLogin s={s} onClose={(saved) => { setLogin(false); if (saved) reload(); }} />}
       {confirm.dialog}
       {del.dialog}
       {editing && <EditStudent s={s} onClose={(saved) => { setEditing(false); if (saved) reload(); }} />}
     </div>
+  );
+}
+
+// A student added without an email has no login; this adds one later and records the email on the profile.
+function GiveLogin({ s, onClose }) {
+  const { iid, uid } = useCtx();
+  const { values, bind } = useForm({ email: s.email ?? '' });
+  const { busy, error, run } = useAction();
+  const submit = (e) => {
+    e.preventDefault();
+    run(async () => {
+      const email = values.email.trim().toLowerCase();
+      const loginUid = await createLogin(iid, 'STUDENT', email);
+      const batch = writeBatch(db);
+      const auditId = audit(batch, { iid, uid }, 'STUDENT_LOGIN_CREATED', 'students', s.id, { name: s.name, email });
+      batch.update(tdoc(iid, 'students', s.id), { email, uid: loginUid, updatedAt: serverTimestamp() });
+      batch.set(doc(db, 'users', loginUid), {
+        institutionId: iid, role: 'STUDENT', displayName: s.name, email, studentId: s.id, active: true, auditId,
+        createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+      await sendSetPasswordEmail(email).catch(() => {});
+      onClose(true);
+    });
+  };
+  return (
+    <Modal title={`Create a login for ${s.name}`} onClose={() => onClose(false)}>
+      <form onSubmit={submit}>
+        <Alert kind="error">{error}</Alert>
+        <Input label="Email (they sign in with it)" type="email" required {...bind('email')} />
+        <p className="muted">They get an email to set a password. The email cannot be changed afterwards.</p>
+        <div className="row">
+          <Button onClick={() => onClose(false)}>Cancel</Button>
+          <Button variant="primary" type="submit" disabled={busy}>{busy ? 'Creating…' : 'Create login'}</Button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 
@@ -158,14 +197,13 @@ export function EditStudent({ s, onClose }) {
       const name = values.name.trim();
       const batch = writeBatch(db);
       batch.update(tdoc(iid, 'students', s.id), { ...values, name, updatedAt: serverTimestamp() });
-      if (name !== s.name) {
+      const renamed = name !== s.name;
+      const auditId = audit(batch, { iid, uid }, renamed ? 'STUDENT_RENAMED' : 'STUDENT_UPDATED', 'students', s.id, { name, ...(renamed && { old: s.name }) });
+      if (renamed) {
         // Class lists and the login keep their own copy of the name.
         const enrollments = await list(query(tcol(iid, 'enrollments'), where('studentId', '==', s.id)));
         enrollments.forEach((en) => batch.update(tdoc(iid, 'enrollments', en.id), { studentName: name, updatedAt: serverTimestamp() }));
-        if (s.uid) {
-          const auditId = audit(batch, { iid, uid }, 'STUDENT_RENAMED', 'students', s.id, { old: s.name, new: name });
-          batch.update(doc(db, 'users', s.uid), { displayName: name, updatedAt: serverTimestamp(), auditId });
-        }
+        if (s.uid) batch.update(doc(db, 'users', s.uid), { displayName: name, updatedAt: serverTimestamp(), auditId });
       }
       await batch.commit();
       onClose(true);
@@ -177,7 +215,7 @@ export function EditStudent({ s, onClose }) {
         <Alert kind="error">{error}</Alert>
         <div className="form-grid">
           <Input label="Full name" required {...bind('name')} />
-          <Input label="Phone" {...bind('phone')} />
+          <Input label="Phone" type="tel" {...bind('phone')} />
           <Input label="Admission date" type="date" {...bind('admissionDate')} />
         </div>
         <p className="muted">The enrollment number and email cannot be changed.</p>

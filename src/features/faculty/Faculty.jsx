@@ -5,7 +5,7 @@ import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { tcol } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
-import { createLogin, list, sendSetPasswordEmail } from '../../lib/data';
+import { assertCodeFree, createLogin, employeeCode, list, sendSetPasswordEmail } from '../../lib/data';
 import { usePaged } from '../../lib/paged';
 import { toCsv } from '../../lib/calc';
 import { Alert, Badge, Button, Input, Modal, PageHeader, Select, Table, downloadCsv, toOptions, useAction, useAsync, useForm } from '../../components/ui';
@@ -19,9 +19,12 @@ export default function Faculty() {
   const [creating, setCreating] = useState(false);
   const [importing, setImporting] = useState(false);
   const [editing, setEditing] = useState(null);
+  const [search, setSearch] = useState('');
+  // Names are stored as written, mostly with a capital: so "meera" finds "Meera".
+  const from = search.trim().replace(/^./, (c) => c.toUpperCase());
   const page = usePaged(
-    () => query(tcol(iid, 'faculty'), ...(status ? [where('status', '==', status)] : []), orderBy('name')),
-    [iid, status],
+    () => query(tcol(iid, 'faculty'), ...(status ? [where('status', '==', status)] : []), ...(from ? [where('name', '>=', from), where('name', '<=', `${from}\uf8ff`)] : []), orderBy('name')),
+    [iid, status, from],
   );
   const del = useRemovePerson('faculty', () => page.reload());
   return (
@@ -33,11 +36,12 @@ export default function Faculty() {
           ...page.rows.map((r) => [r.employeeCode, r.name, r.email, r.phone, r.designation, r.status])]))}>Export CSV</Button>
       </PageHeader>
       <div className="row mb-3">
+        <Input label="Search by name" hint="From the start of the name" value={search} onChange={setSearch} />
         <Select label="Status" value={status} onChange={setStatus} placeholder="All"
           options={[{ value: 'ACTIVE', label: 'Active' }, { value: 'INACTIVE', label: 'Inactive' }]} />
       </div>
       <Alert kind="error">{page.error?.message || del.error}</Alert>
-      <Table plain
+      <Table plain paged more={page.more} onMore={page.loadMore}
         rows={page.rows}
         empty={page.loading ? 'Loading…' : 'No faculty found.'}
         columns={[
@@ -55,7 +59,6 @@ export default function Faculty() {
       />
       {del.dialog}
       {editing && <EditFaculty f={editing} onClose={(saved) => { setEditing(null); if (saved) page.reload(); }} />}
-      {page.more && <div className="row mt-3"><Button onClick={page.loadMore}>Load more</Button></div>}
       {importing && <ImportFaculty onClose={(saved) => { setImporting(false); if (saved) page.reload(); }} />}
       {creating && <CreateFaculty onClose={(saved) => { setCreating(false); if (saved) page.reload(); }} />}
     </>
@@ -65,16 +68,18 @@ export default function Faculty() {
 // Saves one faculty member and their login. Shared by the form and the CSV import.
 async function saveFaculty({ iid, uid }, values, uids) {
   const email = values.email.trim().toLowerCase();
+  // Check first: a duplicate must not leave an orphaned login behind.
+  await assertCodeFree(iid, values.employeeCode);
   const loginUid = (uids[email] ??= await createLogin(iid, 'FACULTY', email));
   const ref = doc(tcol(iid, 'faculty'));
   const batch = writeBatch(db);
   const stamps = { createdAt: serverTimestamp(), updatedAt: serverTimestamp() };
   batch.set(ref, {
-    uid: loginUid, employeeCode: values.employeeCode.trim(), name: values.name.trim(), email,
+    uid: loginUid, employeeCode: employeeCode(values.employeeCode), name: values.name.trim(), email,
     phone: values.phone.trim(), departmentId: values.departmentId, designation: values.designation.trim(),
     status: 'ACTIVE', ...stamps,
   });
-  const auditId = audit(batch, { iid, uid }, 'FACULTY_CREATED', 'faculty', ref.id, {});
+  const auditId = audit(batch, { iid, uid }, 'FACULTY_CREATED', 'faculty', ref.id, { name: values.name.trim() });
   batch.set(doc(db, 'users', loginUid), {
     institutionId: iid, role: 'FACULTY', displayName: values.name.trim(), email, facultyId: ref.id,
     active: true, auditId, ...stamps,
@@ -106,7 +111,7 @@ function CreateFaculty({ onClose }) {
           <Input label="Employee code" required {...bind('employeeCode')} />
           <Input label="Full name" required {...bind('name')} />
           <Input label="Email (used to sign in)" type="email" required {...bind('email')} />
-          <Input label="Phone" {...bind('phone')} />
+          <Input label="Phone" type="tel" {...bind('phone')} />
           <Select label="Department" required options={toOptions(departments.data ?? [])} {...bind('departmentId')} />
           <Input label="Designation" {...bind('designation')} />
         </div>

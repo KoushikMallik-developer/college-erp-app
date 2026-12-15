@@ -30,8 +30,14 @@ it('deletes a student with no history, frees the number and blocks their login a
   expect(state.writes).toEqual([['update', 'users/u1', true], ['update', 'users/p1', true], ['delete', 'students/s1'], ['delete', 'enrollmentNumberIndex/A1'], ['commit']]);
 });
 
+it('deletes a deactivated student whose only record is a withdrawn enrollment, together with it', async () => {
+  state.rows = { enrollments: [{ id: 'e1', status: 'WITHDRAWN' }] };
+  await removePerson(ctx, 'students', { ...student, uid: undefined });
+  expect(state.writes).toEqual([['delete', 'enrollments/e1'], ['delete', 'students/s1'], ['delete', 'enrollmentNumberIndex/A1'], ['commit']]);
+});
+
 it('keeps anyone with history, without naming a switched-off feature', async () => {
-  state.rows = { enrollments: [{}], fees: [{}], 'students/s1/documents': [{}] };
+  state.rows = { enrollments: [{ status: 'ACTIVE' }], fees: [{}], 'students/s1/documents': [{}] };
   await expect(removePerson(ctx, 'students', student)).rejects.toThrow('Asha has enrollments, other records, documents, so they cannot be deleted');
   expect(state.writes).toEqual([]);
 });

@@ -3,7 +3,7 @@ import { doc, limit, orderBy, query, serverTimestamp, where, writeBatch } from '
 import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { ROLES, tcol } from '../../lib/tenant';
-import { audit } from '../../lib/audit';
+import { audit, describeAction } from '../../lib/audit';
 import { createAuthUser, list, sendSetPasswordEmail } from '../../lib/data';
 import { Alert, Badge, Button, Input, Loading, Modal, PageHeader, Table, Tabs, useAction, useAsync, useConfirm, useForm } from '../../components/ui';
 import { collection } from 'firebase/firestore';
@@ -109,9 +109,21 @@ function CreateAdmin({ onClose }) {
   );
 }
 
+const THING = { faculty: 'Faculty', students: 'Student', teachingAssignments: 'Teaching assignment', calendarEvents: 'Calendar event', academicYears: 'Academic year', auditLogs: 'Audit log', timetableSlots: 'Timetable period', announcements: 'Announcement', facultyAttendance: 'Faculty attendance', institutions: 'College settings', departments: 'Department', courses: 'Course', subjects: 'Subject', semesters: 'Semester', sections: 'Section' };
+const nameOf = (l) => l.metadata?.name || l.metadata?.title || l.metadata?.label || '';
+// Everything in the details except the name, as "key: value" text instead of raw JSON.
+const detail = (l) => Object.entries(l.metadata ?? {}).filter(([k, v]) => !['name', 'title', 'label'].includes(k) && v !== null && v !== '').map(([k, v]) => `${k.replace(/([A-Z])/g, ' $1').toLowerCase()}: ${v}`).join(', ');
+
 function AuditLog() {
   const { iid } = useCtx();
-  const { data, loading, error } = useAsync(() => list(query(tcol(iid, 'auditLogs'), orderBy('timestamp', 'desc'), limit(100))), [iid]);
+  const { data, loading, error } = useAsync(async () => {
+    const [logs, people] = await Promise.all([
+      list(query(tcol(iid, 'auditLogs'), orderBy('timestamp', 'desc'), limit(100))),
+      list(query(collection(db, 'users'), where('institutionId', '==', iid))),
+    ]);
+    const who = Object.fromEntries(people.map((p) => [p.id, p.displayName || p.email]));
+    return logs.map((l) => ({ ...l, who: who[l.actorUid] ?? 'Someone else' }));
+  }, [iid]);
   if (loading) return <Loading />;
   if (error) return <Alert kind="error">{error.message}</Alert>;
   return (
@@ -120,9 +132,10 @@ function AuditLog() {
       empty="Nothing logged yet."
       columns={[
         { key: 'timestamp', label: 'When', text: (l) => l.timestamp?.toMillis?.() ?? 0, render: (l) => l.timestamp?.toDate?.().toLocaleString() ?? '' },
-        { key: 'action', label: 'Action' }, { key: 'entityType', label: 'Entity' },
-        { key: 'actorUid', label: 'By (uid)' },
-        { key: 'metadata', label: 'Details', render: (l) => JSON.stringify(l.metadata ?? {}) },
+        { key: 'who', label: 'By' },
+        { key: 'action', label: 'Action', text: (l) => describeAction(l.action), render: (l) => describeAction(l.action) },
+        { key: 'entityType', label: 'Record', text: (l) => `${THING[l.entityType] ?? l.entityType} ${nameOf(l)}`, render: (l) => `${THING[l.entityType] ?? l.entityType}${nameOf(l) ? `: ${nameOf(l)}` : ''}` },
+        { key: 'metadata', label: 'Details', text: detail, render: detail },
       ]}
     />
   );

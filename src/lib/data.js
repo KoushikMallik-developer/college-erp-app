@@ -21,6 +21,12 @@ export async function openClasses(iid, classes, today) {
   const departments = await load('departments', Object.values(courses).map((c) => c.departmentId));
   return classes.filter((c) => isOpen(c, { departments, courses, academicYears, semesters }, today));
 }
+// shortcut: checked in the app, not the rules, so two admins saving the same code in the same second both succeed. Codes are kept in capitals.
+export const employeeCode = (raw) => raw.trim().toUpperCase();
+export async function assertCodeFree(iid, raw, exceptId) {
+  const taken = (await list(query(tcol(iid, 'faculty'), where('employeeCode', 'in', [...new Set([raw.trim(), employeeCode(raw)])])))).find((f) => f.id !== exceptId);
+  if (taken) throw new Error(`The employee code ${employeeCode(raw)} already belongs to ${taken.name}.`);
+}
 export const chunk = (arr, n) => Array.from({ length: Math.ceil(arr.length / n) }, (_, i) => arr.slice(i * n, i * n + n));
 
 async function updateInParts(iid, collectionName, rows, fields, size = 100) {

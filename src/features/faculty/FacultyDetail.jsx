@@ -5,10 +5,10 @@ import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { tcol, tdoc } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
-import { list, setTeacherOnClasses } from '../../lib/data';
+import { assertCodeFree, employeeCode, list, setTeacherOnClasses } from '../../lib/data';
 import { useRemovePerson } from '../../lib/remove';
 import FilePanel from '../../components/FilePanel';
-import { Alert, Badge, Button, Facts, Input, Loading, Modal, PageHeader, Table, Tabs, useAction, useAsync, useConfirm, useForm } from '../../components/ui';
+import { Alert, Badge, Button, Facts, Input, Loading, Modal, PageHeader, Select, Table, Tabs, toOptions, useAction, useAsync, useConfirm, useForm } from '../../components/ui';
 
 export default function FacultyDetail() {
   const { id } = useParams();
@@ -21,7 +21,7 @@ export default function FacultyDetail() {
 
   if (loading) return <Loading />;
   if (error) return <Alert kind="error">{error.message}</Alert>;
-  if (!f) return <Alert kind="error">Faculty member not found.</Alert>;
+  if (!f) return <><Alert kind="error">Faculty member not found.</Alert><Link to="/faculty">Back to faculty</Link></>;
   return (
     <>
       <PageHeader title={f.name}>
@@ -50,7 +50,7 @@ function Profile({ f, reload }) {
       // Classes first: if this fails the profile is unchanged and the button can be pressed again.
       await setTeacherOnClasses(iid, f.id, f.name, !active, today());
       const batch = writeBatch(db);
-      const auditId = audit(batch, { iid, uid }, active ? 'FACULTY_REACTIVATED' : 'FACULTY_DEACTIVATED', 'faculty', f.id, {});
+      const auditId = audit(batch, { iid, uid }, active ? 'FACULTY_REACTIVATED' : 'FACULTY_DEACTIVATED', 'faculty', f.id, { name: f.name });
       batch.update(tdoc(iid, 'faculty', f.id), { status: active ? 'ACTIVE' : 'INACTIVE', updatedAt: serverTimestamp() });
       if (f.uid) batch.update(doc(db, 'users', f.uid), { active, updatedAt: serverTimestamp(), auditId });
       await batch.commit();
@@ -78,22 +78,25 @@ function Profile({ f, reload }) {
 
 export function EditFaculty({ f, onClose }) {
   const { iid, uid, today } = useCtx();
-  const { values, bind } = useForm({ name: f.name, phone: f.phone ?? '', designation: f.designation ?? '' });
+  const { values, bind } = useForm({ name: f.name, employeeCode: f.employeeCode ?? '', phone: f.phone ?? '', designation: f.designation ?? '', departmentId: f.departmentId ?? '' });
   const { busy, error, run } = useAction();
+  // Their own department stays in the list even when it has been retired.
+  const departments = useAsync(async () => (await list(tcol(iid, 'departments'))).filter((d) => d.status !== 'INACTIVE' || d.id === f.departmentId), [iid]);
   const save = (e) => {
     e.preventDefault();
     run(async () => {
       const name = values.name.trim();
+      const code = employeeCode(values.employeeCode);
+      if (code !== f.employeeCode) await assertCodeFree(iid, code, f.id);
       // On every save, not only on a rename, so saving repairs classes still showing a teacher who is inactive.
       // Read the status now: someone may have deactivated this teacher while the form was open.
       const status = (await getDoc(tdoc(iid, 'faculty', f.id))).data()?.status;
       await setTeacherOnClasses(iid, f.id, name, status === 'INACTIVE', today());
       const batch = writeBatch(db);
-      batch.update(tdoc(iid, 'faculty', f.id), { ...values, name, updatedAt: serverTimestamp() });
-      if (name !== f.name && f.uid) {
-        const auditId = audit(batch, { iid, uid }, 'FACULTY_RENAMED', 'faculty', f.id, { old: f.name, new: name });
-        batch.update(doc(db, 'users', f.uid), { displayName: name, updatedAt: serverTimestamp(), auditId });
-      }
+      batch.update(tdoc(iid, 'faculty', f.id), { ...values, name, employeeCode: code, updatedAt: serverTimestamp() });
+      const renamed = name !== f.name;
+      const auditId = audit(batch, { iid, uid }, renamed ? 'FACULTY_RENAMED' : 'FACULTY_UPDATED', 'faculty', f.id, { name, ...(renamed && { old: f.name }), ...(code !== f.employeeCode && { oldCode: f.employeeCode, newCode: code }) });
+      if (renamed && f.uid) batch.update(doc(db, 'users', f.uid), { displayName: name, updatedAt: serverTimestamp(), auditId });
       await batch.commit();
       onClose(true);
     });
@@ -104,10 +107,12 @@ export function EditFaculty({ f, onClose }) {
         <Alert kind="error">{error}</Alert>
         <div className="form-grid">
           <Input label="Full name" required {...bind('name')} />
-          <Input label="Phone" {...bind('phone')} />
+          <Input label="Employee code" required {...bind('employeeCode')} />
+          <Input label="Phone" type="tel" {...bind('phone')} />
+          <Select label="Department" options={toOptions(departments.data ?? [])} {...bind('departmentId')} />
           <Input label="Designation" {...bind('designation')} />
         </div>
-        <p className="muted">The employee code and email cannot be changed.</p>
+        <p className="muted">The email cannot be changed: it is the faculty member's sign-in.</p>
         <div className="row">
           <Button onClick={() => onClose(false)}>Cancel</Button>
           <Button variant="primary" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save'}</Button>
@@ -119,7 +124,11 @@ export function EditFaculty({ f, onClose }) {
 
 function Classes({ f }) {
   const { iid } = useCtx();
-  const { data, loading } = useAsync(() => list(query(tcol(iid, 'teachingAssignments'), where('facultyId', '==', f.id))), [iid, f.id]);
+  const { data, loading } = useAsync(async () => {
+    const [rows, sections] = await Promise.all([list(query(tcol(iid, 'teachingAssignments'), where('facultyId', '==', f.id))), list(tcol(iid, 'sections'))]);
+    const name = Object.fromEntries(sections.map((s) => [s.id, s.name]));
+    return rows.map((a) => ({ ...a, section: name[a.sectionId] ?? '—' }));
+  }, [iid, f.id]);
   if (loading) return <Loading />;
   return (
     <Table
@@ -127,7 +136,8 @@ function Classes({ f }) {
       empty="No classes assigned. Assign them under Academics."
       columns={[
         { key: 'subjectName', label: 'Subject' },
-        { key: 'sectionId', label: 'Section ID' },
+        { key: 'section', label: 'Section' },
+        { key: 'createdAt', label: 'Since', text: (a) => a.createdAt?.toMillis?.() ?? 0, render: (a) => a.createdAt?.toDate?.().toLocaleDateString() ?? '' },
         { key: 'active', label: 'Status', render: (a) => <Badge kind={a.active ? 'ok' : ''}>{a.active ? 'Active' : 'Ended'}</Badge> },
       ]}
     />

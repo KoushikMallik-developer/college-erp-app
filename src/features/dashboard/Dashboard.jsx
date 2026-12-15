@@ -6,6 +6,7 @@ import { useCtx } from '../../app/AuthProvider';
 import { tcol, isAdminRole, ROLES } from '../../lib/tenant';
 import { dayBefore, isOpen, MIN_ATTENDANCE, attendanceAdvice, attendanceBySubject, attendanceStreak, percent } from '../../lib/calc';
 import { byId, list } from '../../lib/data';
+import { describeAction } from '../../lib/audit';
 import { Alert, Badge, Loading, PageHeader, useAsync, agendaDate, agendaList } from '../../components/ui';
 import { Bars, Mascot, Ring, greeting } from '../../components/widgets';
 import ClassNow from './ClassNow';
@@ -296,14 +297,7 @@ function FacultySummary() {
   );
 }
 
-const ACTIONS = {
-  STUDENT_DEACTIVATED: 'deactivated a student', STUDENT_REACTIVATED: 'reactivated a student', STUDENT_RENAMED: 'renamed a student',
-  FACULTY_DEACTIVATED: 'deactivated a faculty member', FACULTY_REACTIVATED: 'reactivated a faculty member', FACULTY_RENAMED: 'renamed a faculty member',
-  USER_CREATED: 'added an admin', USER_DEACTIVATED: 'blocked a user', USER_REACTIVATED: 'unblocked a user',
-  RESULTS_PUBLISHED: 'published results', RESULTS_UNPUBLISHED: 'unpublished results', PAPER_REMOVED: 'removed an exam paper',
-  MARKS_RECORD_REMOVED: 'removed a marks record', ASSIGNMENT_DEACTIVATED: 'ended a teaching assignment',
-};
-const sentence = (action) => ACTIONS[action] ?? action.toLowerCase().replaceAll('_', ' ');
+const sentence = describeAction;
 
 // The latest audit entries in plain words: 8 reads for the entries plus one per person who made them.
 function ActivityFeed() {
@@ -321,7 +315,7 @@ function ActivityFeed() {
   return data.length === 0 ? <p className="muted">Nothing has happened yet.</p> : (
     <ul className={agendaList}>
       {data.map((l) => (
-        <li key={l.id}><span className={agendaDate}>{l.timestamp?.toDate?.().toLocaleString()}</span> {l.who} {sentence(l.action)}</li>
+        <li key={l.id}><span className={agendaDate}>{l.timestamp?.toDate?.().toLocaleString()}</span> {l.who} {sentence(l.action)}{l.metadata?.name || l.metadata?.title ? `: ${l.metadata.name || l.metadata.title}` : ''}</li>
       ))}
     </ul>
   );

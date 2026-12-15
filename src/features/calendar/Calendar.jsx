@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { addDoc, deleteDoc, getDoc, limit, orderBy, query, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore';
+import { deleteDoc, doc, getDoc, limit, orderBy, query, serverTimestamp, setDoc, where, writeBatch } from 'firebase/firestore';
 import { collection } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { isAdminRole, tcol, tdoc } from '../../lib/tenant';
+import { audit } from '../../lib/audit';
 import { list } from '../../lib/data';
 import { Alert, Badge, Button, Input, Loading, Modal, PageHeader, Select, Textarea, useAction, useAsync, useConfirm, useForm, agendaDate, agendaList, checkCls, linkBtn } from '../../components/ui';
 
@@ -21,7 +22,7 @@ const rsvpDoc = (iid, eventId, uid) => tdoc(iid, 'calendarEvents', eventId, 'rsv
 const rsvpCol = (iid, eventId) => collection(db, 'institutions', iid, 'calendarEvents', eventId, 'rsvps');
 
 export default function Calendar() {
-  const { iid, role, today } = useCtx();
+  const { iid, uid, role, today } = useCtx();
   const admin = isAdminRole(role);
   const [month, setMonth] = useState(() => { const [y, m] = today().split('-').map(Number); return new Date(y, m - 1, 1); });
   const [open, setOpen] = useState(null);   // an event
@@ -46,7 +47,10 @@ export default function Calendar() {
   const remove = (e) =>
     action.run(async () => {
       // shortcut: sign-ups under the event stay behind (rules let only their owners delete them); they are unreachable and tiny.
-      await deleteDoc(tdoc(iid, 'calendarEvents', e.id));
+      const batch = writeBatch(db);
+      audit(batch, { iid, uid }, 'EVENT_DELETED', 'calendarEvents', e.id, { title: e.title });
+      batch.delete(tdoc(iid, 'calendarEvents', e.id));
+      await batch.commit();
       reload();
     }, 'Event deleted.');
 
@@ -164,8 +168,12 @@ function EventForm({ e, onClose }) {
         title: values.title.trim(), type: values.type, startDate: values.startDate, endDate: values.endDate,
         description: values.description.trim(), rsvp: values.rsvp, updatedAt: serverTimestamp(),
       };
-      if (e.id) await updateDoc(tdoc(iid, 'calendarEvents', e.id), fields);
-      else await addDoc(tcol(iid, 'calendarEvents'), { ...fields, createdBy: uid, createdAt: serverTimestamp() });
+      const ref = e.id ? tdoc(iid, 'calendarEvents', e.id) : doc(tcol(iid, 'calendarEvents'));
+      const batch = writeBatch(db);
+      audit(batch, { iid, uid }, e.id ? 'EVENT_UPDATED' : 'EVENT_CREATED', 'calendarEvents', ref.id, { title: fields.title });
+      if (e.id) batch.update(ref, fields);
+      else batch.set(ref, { ...fields, createdBy: uid, createdAt: serverTimestamp() });
+      await batch.commit();
       onClose(true);
     });
   };
