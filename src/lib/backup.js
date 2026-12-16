@@ -1,6 +1,8 @@
 // What the CSV backup (College settings) downloads: every record collection of a college. tests/backup.test.js fails if
 // the security rules gain a collection that is not listed here. The third entry is the feature the records belong to:
 // its own button is hidden while that is off, but "Download everything" takes all of them.
+// Not records of their own: a change signal, per-user "seen" marks, and two indexes rebuilt from students and the timetable.
+export const NOT_BACKED_UP = ['meta', 'readState', 'enrollmentNumberIndex', 'timetableLocks'];
 export const DATASETS = [
   ['students', 'Students'], ['faculty', 'Faculty'], ['enrollments', 'Enrollments'], ['teachingAssignments', 'Teaching assignments'],
   ['departments', 'Departments'], ['courses', 'Courses'], ['subjects', 'Subjects'], ['academicYears', 'Academic years'], ['semesters', 'Semesters'], ['sections', 'Sections'],

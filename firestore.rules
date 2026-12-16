@@ -41,6 +41,12 @@ service cloud.firestore {
         && existsAfter(/databases/$(database)/documents/platformAuditLogs/$(id));
     }
 
+    // Hard delete of a whole college. Only while it is marked DELETING (which already locks its users out) may a
+    // Platform Admin read and remove what is in it. 'platform' is the Platform Admins' own institutionId, never a college.
+    function erasing(iid) {
+      return iid != 'platform' && platform() && get(/databases/$(database)/documents/institutions/$(iid)).data.status == 'DELETING';
+    }
+
     // ---------- platform ----------
     match /platformAuditLogs/{id} {
       allow create: if platform() && request.resource.data.actorUid == request.auth.uid
@@ -71,14 +77,30 @@ service cloud.firestore {
             && newPlatformAudit(request.resource.data.auditId))
           || (isAdmin(resource.data.institutionId) && manageable(resource.data.role)
             && newAudit(resource.data.institutionId, request.resource.data.auditId)));
+      allow delete: if erasing(resource.data.institutionId);
+    }
+
+    // Codes of deleted colleges. Never removed.
+    match /retiredCodes/{iid} {
+      allow read: if platform();
+      allow create: if erasing(iid);
     }
 
     // ---------- one college ----------
     match /institutions/{iid} {
       allow read: if tenantOk(iid) || platform();
-      allow create: if platform() && request.resource.data.status == 'ACTIVE'
+      // The code is retired in the same batch: a new college under it would inherit any record left behind.
+      allow delete: if erasing(iid) && existsAfter(/databases/$(database)/documents/retiredCodes/$(iid));
+      // Every record of a college being deleted, at any depth. {sub} keeps the college's own document out of this.
+      match /{sub}/{path=**} {
+        allow read, delete: if erasing(iid);
+      }
+      allow create: if platform() && request.resource.data.status == 'ACTIVE' && iid != 'platform'
+        && !exists(/databases/$(database)/documents/retiredCodes/$(iid))
         && newPlatformAudit(request.resource.data.auditId);
-      allow update: if (platform() && newPlatformAudit(request.resource.data.auditId))
+      // DELETING is one way: otherwise the mark would be a way to read a college and then hand it back.
+      allow update: if (platform() && newPlatformAudit(request.resource.data.auditId)
+          && (resource.data.status != 'DELETING' || request.resource.data.status == 'DELETING'))
         || (tenantOk(iid) && role() == 'SUPER_ADMIN'
           && request.resource.data.diff(resource.data).affectedKeys()
                .hasOnly(['name', 'address', 'contact', 'timezone', 'academicSettings', 'updatedAt']));

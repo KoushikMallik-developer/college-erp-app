@@ -75,8 +75,8 @@ Guidelines:
 - **No ID collisions between colleges.** Deterministic IDs (enrollment keys, timetable locks) are unique inside one college's path only. Two colleges can use the same enrollment number or room name.
 - **`users/{uid}` is the only global lookup.** It holds the user's `institutionId`, which rules compare to the path. Only admins can write it, and `institutionId` can never change.
 - **One email belongs to one college.** The Auth user pool is shared. `shortcut:` a person at two colleges needs two email addresses. Upgrade: Identity Platform multi-tenancy on Blaze.
-- **Platform Admin** is the SaaS owner. The role is created by hand in the console. A Platform Admin can create and suspend colleges and manage each college's first Super Admin. Rules give a Platform Admin **no access** to any college's students, attendance, marks or audit logs, and a Platform Admin cannot create a Super Admin for an existing college. The Firebase project owner can still read everything in the console.
-- **Suspension:** `institutions/{id}.status` is `ACTIVE` or `SUSPENDED`. Rules check it on every tenant request, so suspending a college locks out all its users on their next request. This costs one extra lookup per request.
+- **Platform Admin** is the SaaS owner. The role is created by hand in the console. A Platform Admin can create, suspend and delete colleges and manage each college's first Super Admin. Rules give a Platform Admin **no access** to any college's students, attendance, marks or audit logs (except while deleting it, see Offboarding), and a Platform Admin cannot create a Super Admin for an existing college. The Firebase project owner can still read everything in the console.
+- **Suspension:** `institutions/{id}.status` is `ACTIVE`, `SUSPENDED` or `DELETING`. Rules check it on every tenant request, so suspending a college locks out all its users on their next request. This costs one extra lookup per request.
 - **Not in the MVP:** self-service college sign-up, subscription billing and payments (the Platform Admin creates and suspends colleges by hand), custom domains or branding.
 
 **Dates:** store calendar dates (`date`, `admissionDate`) as `YYYY-MM-DD` strings in the college's time zone, never as UTC timestamps. Use server timestamps only for event times such as `createdAt`. `shortcut:` the client supplies the date string and rules only check its shape; a faculty member could back-date a register, and the audit log shows who. Upgrade to a server-computed date on Blaze.
@@ -87,7 +87,8 @@ Guidelines:
 
 | Collection | Important fields |
 |---|---|
-| `institutions/{institutionId}` | name, code, address, contact, timezone, academicSettings, status (`ACTIVE`, `SUSPENDED`), plan (a free-text note set by the Platform Admin), createdAt, updatedAt, auditId |
+| `institutions/{institutionId}` | name, code, address, contact, timezone, academicSettings, status (`ACTIVE`, `SUSPENDED`, `DELETING`), plan (a free-text note set by the Platform Admin), createdAt, updatedAt, auditId |
+| `retiredCodes/{institutionId}` | codes of deleted colleges, with the time; never removed |
 | `users/{uid}` | institutionId, role (`PLATFORM_ADMIN`, `SUPER_ADMIN`, `COLLEGE_ADMIN`, `FACULTY`, `STUDENT`), displayName, email, studentId or facultyId, active, createdAt, updatedAt, auditId |
 | `platformAuditLogs/{logId}` | actorUid, action, institutionId, timestamp, metadata |
 
@@ -187,7 +188,7 @@ All collections in this and the following sections are under `institutions/{inst
 - Students read only their own profile, enrollments, attendance, published results, and the materials of classes they are enrolled in (and not withdrawn from). Reference data (departments, courses, subjects, sections, timetable, exams, announcements) is readable by every active user of the college, because rules cannot check "belongs to my section" in a list query. `audienceRoles` on announcements only filters the UI.
 - Faculty create or update attendance and marks only for their assignments, and read only attendance they wrote.
 - College Admin manages college records but cannot grant Super Admin.
-- The Platform Admin has no access to college data, only to `institutions` documents, Super Admin `users` documents and `platformAuditLogs`.
+- Except while deleting a college (status `DELETING`), the Platform Admin has no access to college data, only to `institutions` documents, Super Admin `users` documents and `platformAuditLogs`.
 - No Admin SDK credentials in the browser.
 
 ### 5.3 Files (stored inside Firestore)
@@ -524,7 +525,7 @@ Add field allow-lists, status checks (`PRESENT`/`ABSENT`/`LEAVE`) and immutable-
 | File access | A metadata document plus a content document per file; rules check the kind-specific reader or uploader, class enrollment for materials, status order, the declared size, and fixed slot ids |
 | Audit | `create`-only, staff only, entry must be new |
 | Dashboard totals | Client `count()` queries inside the college's path; attendance summary from `classSessions` |
-| Offboarding | Suspend the college; after the retention period, delete its data with an Admin SDK script (not provided) |
+| Offboarding | Suspend the college; after the retention period, delete it from the Colleges page |
 
 ## 7. Frontend data flows
 
@@ -574,7 +575,7 @@ Deployment steps:
 7. Test with the Emulator Suite (Auth, Firestore).
 8. Build the React app and deploy Hosting.
 
-**Offboarding a college:** suspend it, and after the agreed retention period delete its `institutions/{id}` subtree, its `users` documents and its Auth accounts with an Admin SDK script. Deleting costs against the 20k daily delete quota, so a large college takes several days. There are no backups: Spark has no managed ones, and the project has decided it does not need its own.
+**Offboarding a college:** suspend it, and after the agreed retention period delete it from the Colleges page (the app does not enforce the period: Delete acts at once). The Platform Admin types the college code, and the status becomes `DELETING`: the college is locked out, the mark cannot be undone, and only now may a Platform Admin read and delete its records. The browser removes every record and `users` document, the college document last, and writes `retiredCodes/{id}` so the code is never reused (records left behind could not be picked up by a new college). A run that stops is completed with "Finish deleting". Auth accounts cannot be deleted from a browser: the app downloads their list, and they are removed by hand in the Firebase console. The code `platform` is reserved. Deleting costs against the 20k daily delete quota, which all colleges share, so a large college takes several days. There are no backups: Spark has no managed ones, and the project has decided it does not need its own.
 
 ## 10. Testing strategy
 

@@ -153,6 +153,83 @@ describe('platform admin', () => {
   });
 });
 
+describe('deleting a college', () => {
+  const marked = (status) => env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), ...P('c1')), { status }));
+  const deep = P('c1', 'students', 's1', 'documents', 'f01', 'content', 'data');
+
+  it('a platform admin reads and removes records only while the college is marked DELETING', async () => {
+    const db = as('plat');
+    await assertFails(getDocs(collection(db, ...P('c1', 'students'))));
+    await assertFails(deleteDoc(doc(db, ...P('c1', 'students', 's1'))));
+    await assertFails(deleteDoc(doc(db, 'users', 'ca1')));
+    await assertFails(deleteDoc(doc(db, ...P('c1'))));
+    await marked('SUSPENDED');
+    await assertFails(getDocs(collection(db, ...P('c1', 'students'))));
+    await marked('DELETING');
+    await assertSucceeds(getDocs(collection(db, ...P('c1', 'students'))));
+    await assertSucceeds(getDocs(query(collection(db, 'users'), where('institutionId', '==', 'c1'))));
+    await assertSucceeds(deleteDoc(doc(db, ...deep)));
+    await assertSucceeds(deleteDoc(doc(db, ...P('c1', 'students', 's1'))));
+    await assertSucceeds(deleteDoc(doc(db, ...P('c1', 'auditLogs', 'old'))));
+    await assertSucceeds(deleteDoc(doc(db, 'users', 'ca1')));
+    await assertFails(deleteDoc(doc(db, ...P('c1')))); // not without retiring its code
+    const last = writeBatch(db);
+    last.set(doc(db, 'retiredCodes', 'c1'), { at: now() });
+    last.delete(doc(db, ...P('c1')));
+    await assertSucceeds(last.commit());
+    await assertFails(getDocs(collection(db, ...P('c2', 'students'))));
+    await assertFails(deleteDoc(doc(db, 'users', 'ca2')));
+    await assertFails(deleteDoc(doc(db, 'users', 'plat')));
+  });
+
+  const audited = (db, status) => {
+    const b = writeBatch(db);
+    b.set(doc(db, 'platformAuditLogs', `s-${status}`), { actorUid: 'plat', timestamp: now() });
+    b.update(doc(db, ...P('c1')), { status, auditId: `s-${status}` });
+    return b.commit();
+  };
+
+  it('the DELETING mark cannot be taken back', async () => {
+    const db = as('plat');
+    await assertSucceeds(audited(db, 'DELETING'));
+    await assertFails(audited(db, 'ACTIVE'));
+    await assertFails(audited(db, 'SUSPENDED'));
+  });
+
+  it('a deleted college\'s code cannot be used for a new college', async () => {
+    const db = as('plat');
+    const create = (iid) => {
+      const b = writeBatch(db);
+      b.set(doc(db, 'platformAuditLogs', `new-${iid}`), { actorUid: 'plat', timestamp: now() });
+      b.set(doc(db, ...P(iid)), { status: 'ACTIVE', auditId: `new-${iid}` });
+      return b.commit();
+    };
+    await assertFails(setDoc(doc(db, 'retiredCodes', 'c1'), { at: now() })); // only while it is being deleted
+    await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'retiredCodes', 'gone'), { at: now() }));
+    await assertFails(create('gone'));
+    await assertFails(deleteDoc(doc(db, 'retiredCodes', 'gone')));
+    await assertSucceeds(create('fresh'));
+  });
+
+  it('"platform" cannot be a college code, so no delete can reach the platform admins', async () => {
+    const db = as('plat');
+    const b = writeBatch(db);
+    b.set(doc(db, 'platformAuditLogs', 'pc'), { actorUid: 'plat', timestamp: now() });
+    b.set(doc(db, ...P('platform')), { status: 'ACTIVE', auditId: 'pc' });
+    await assertFails(b.commit());
+    await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), ...P('platform')), { status: 'DELETING' }));
+    await assertFails(deleteDoc(doc(db, 'users', 'plat')));
+  });
+
+  it('nobody in the college can use it, or delete it, once it is marked', async () => {
+    await marked('DELETING');
+    for (const who of ['sa1', 'ca1']) {
+      await assertFails(getDoc(doc(as(who), ...P('c1', 'students', 's1'))));
+      await assertFails(deleteDoc(doc(as(who), ...P('c1'))));
+    }
+  });
+});
+
 describe('user management', () => {
   it('a college admin cannot touch a super admin, nor create admins', async () => {
     const db = as('ca1');

@@ -24,7 +24,7 @@ Fees, payments and receipts (no payment system), online admission applications, 
 
 | Role | Core permissions |
 |---|---|
-| Platform Admin | The SaaS owner. Creates, suspends, and reactivates colleges and manages each college's first Super Admin. Cannot read any college's students, attendance, or marks |
+| Platform Admin | The SaaS owner. Creates, suspends, reactivates and deletes colleges and manages each college's first Super Admin. Cannot read any college's students, attendance, or marks |
 | Super Admin | Manage the college's configuration, user accounts, roles, and all of the college's records |
 | College Admin | Manage students, faculty, academics, timetables, attendance oversight, exams, announcements, and reports |
 | Faculty | View assigned subjects/classes, record attendance and marks for assigned classes |
@@ -99,7 +99,7 @@ Access is deny-by-default and scoped to the user's assigned records. Every colle
 - Exams: exam list/setup, marks entry, publish results, student result view
 - Class materials: faculty upload per class, student list per enrolled class; faculty profile documents
 - Announcements and basic user administration
-- Platform (Platform Admin only): college list, create college, suspend/reactivate
+- Platform (Platform Admin only): college list, create college, suspend/reactivate, delete
 
 ## 6. Nonfunctional requirements
 

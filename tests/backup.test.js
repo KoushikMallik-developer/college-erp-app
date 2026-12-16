@@ -1,9 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
-import { DATASETS } from '../src/lib/backup';
-
-// Not records of their own: a change signal, per-user "seen" marks, and two indexes rebuilt from students and the timetable.
-const NOT_BACKED_UP = ['meta', 'readState', 'enrollmentNumberIndex', 'timetableLocks'];
+import { DATASETS, NOT_BACKED_UP } from '../src/lib/backup';
 
 it('the backup lists every college collection the security rules know', () => {
   const rules = readFileSync('firestore.rules', 'utf8');
