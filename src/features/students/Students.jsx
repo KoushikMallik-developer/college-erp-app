@@ -5,7 +5,7 @@ import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { tcol, tdoc } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
-import { academicYear, enrollmentKey, toCsv } from '../../lib/calc';
+import { academicYear, enrollmentKey, toCsv, underParent } from '../../lib/calc';
 import { createLogin, list, openFilter, sendSetPasswordEmail } from '../../lib/data';
 import { usePaged } from '../../lib/paged';
 import { Alert, Badge, Button, Input, Modal, PageHeader, SearchBox, Select, StatusFilter, Table, downloadCsv, toOptions, useAction, useAsync, useForm } from '../../components/ui';
@@ -121,8 +121,7 @@ async function joinable(iid) {
   return { departments: departments.filter(open), courses: courses.filter(open) };
 }
 
-// A department belongs to one course, so the dropdown shows only the chosen course's departments (older ones with no course show for all).
-const departmentsOf = (refs, courseId) => (refs?.departments ?? []).filter((d) => !d.courseId || d.courseId === courseId);
+const departmentsOf = (refs, courseId) => (refs?.departments ?? []).filter((d) => underParent(d, 'courseId', courseId));
 
 function CreateStudent({ onClose }) {
   const { iid, uid } = useCtx();

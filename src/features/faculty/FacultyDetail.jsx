@@ -29,9 +29,10 @@ export default function FacultyDetail() {
         <Link to="/faculty">Back to faculty</Link>
       </PageHeader>
       <Tabs value={tab} onChange={setTab}
-        tabs={[{ value: 'profile', label: 'Profile' }, { value: 'classes', label: 'Classes' }, ...(has('documents') ? [{ value: 'documents', label: 'Documents' }] : [])]} />
+        tabs={[{ value: 'profile', label: 'Profile' }, { value: 'classes', label: 'Classes' }, ...(has('attendance') ? [{ value: 'attendance', label: 'Attendance' }] : []), ...(has('documents') ? [{ value: 'documents', label: 'Documents' }] : [])]} />
       {tab === 'profile' && <Profile f={f} reload={reload} />}
       {tab === 'classes' && <Classes f={f} />}
+      {tab === 'attendance' && <AttendanceHistory f={f} />}
       {tab === 'documents' && <FilePanel collection="faculty" ownerId={f.id} canUpload />}
     </>
   );
@@ -141,5 +142,30 @@ function Classes({ f }) {
         { key: 'active', label: 'Status', render: (a) => <Badge kind={a.active ? 'ok' : ''}>{a.active ? 'Active' : 'Ended'}</Badge> },
       ]}
     />
+  );
+}
+
+// Every day this person was marked, newest first, with the totals.
+function AttendanceHistory({ f }) {
+  const { iid } = useCtx();
+  const { data, loading, error } = useAsync(
+    async () => (await list(query(tcol(iid, 'facultyAttendance'), where('facultyId', '==', f.id)))).sort((a, b) => b.date.localeCompare(a.date)),
+    [iid, f.id],
+  );
+  if (loading) return <Loading />;
+  if (error) return <Alert kind="error">{error.message}</Alert>;
+  const days = (status) => data.filter((d) => d.status === status).length;
+  return (
+    <>
+      <Facts items={[['Present', String(days('PRESENT'))], ['Absent', String(days('ABSENT'))], ['Leave', String(days('LEAVE'))]]} />
+      <Table
+        rows={data}
+        empty="No attendance marked yet."
+        columns={[
+          { key: 'date', label: 'Date' },
+          { key: 'status', label: 'Status', render: (d) => <Badge kind={d.status === 'PRESENT' ? 'ok' : d.status === 'ABSENT' ? 'bad' : 'warn'}>{d.status}</Badge> },
+        ]}
+      />
+    </>
   );
 }

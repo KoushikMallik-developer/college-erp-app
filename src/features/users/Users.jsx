@@ -3,7 +3,7 @@ import { doc, limit, orderBy, query, serverTimestamp, where, writeBatch } from '
 import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { ROLES, tcol } from '../../lib/tenant';
-import { audit, describeAction } from '../../lib/audit';
+import { audit, describeAction, withTeacherName } from '../../lib/audit';
 import { createAuthUser, list, sendSetPasswordEmail } from '../../lib/data';
 import { Alert, Badge, Button, Input, Loading, Modal, PageHeader, Table, Tabs, useAction, useAsync, useConfirm, useForm } from '../../components/ui';
 import { collection } from 'firebase/firestore';
@@ -117,12 +117,14 @@ const detail = (l) => Object.entries(l.metadata ?? {}).filter(([k, v]) => !['nam
 function AuditLog() {
   const { iid } = useCtx();
   const { data, loading, error } = useAsync(async () => {
-    const [logs, people] = await Promise.all([
+    const [logs, people, faculty] = await Promise.all([
       list(query(tcol(iid, 'auditLogs'), orderBy('timestamp', 'desc'), limit(100))),
       list(query(collection(db, 'users'), where('institutionId', '==', iid))),
+      list(tcol(iid, 'faculty')),
     ]);
+    const teachers = Object.fromEntries(faculty.map((f) => [f.id, f.name]));
     const who = Object.fromEntries(people.map((p) => [p.id, p.displayName || p.email]));
-    return logs.map((l) => ({ ...l, who: who[l.actorUid] ?? 'Someone else' }));
+    return logs.map((l) => ({ ...l, metadata: withTeacherName(l.metadata, teachers), who: who[l.actorUid] ?? 'Someone else' }));
   }, [iid]);
   if (loading) return <Loading />;
   if (error) return <Alert kind="error">{error.message}</Alert>;

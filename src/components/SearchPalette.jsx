@@ -13,21 +13,44 @@ const upperFirst = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 // Prefix searches. Firestore compares exactly, so a name is tried as typed and with a capital first letter,
 // and the enrollment key (stored in capitals) with the text in capitals. Five results are shown per kind.
 // Inactive people are left out unless `all` (fees: someone who left may still owe).
+// Firestore only matches the start of a value, so a surname or a middle word needs every person read once.
+// shortcut: all students and faculty, remembered for 10 minutes; needs a search index when a college has a few thousand people.
+const read = new Map();
+function everyone(iid, name) {
+  const key = `${iid}/${name}`;
+  let hit = read.get(key);
+  if (!hit || Date.now() - hit.at >= 10 * 60_000) {
+    hit = { at: Date.now(), rows: list(tcol(iid, name)) };
+    read.set(key, hit);
+    hit.rows.catch(() => read.delete(key));
+  }
+  return hit.rows;
+}
+
 export async function searchPeople(iid, text, all = false) {
   const q = text.trim();
   // shortcut: inactive people are dropped after the read, so an active match behind 20 inactive ones is missed; query by status (needs indexes) if that happens.
   const byPrefix = (col, field, prefix) =>
     list(query(tcol(iid, col), where(field, '>=', prefix), where(field, '<=', prefix + END), limit(all ? 5 : 20)));
   const variants = [...new Set([q, upperFirst(q)])];
-  const [studentsByName, studentsByNumber, faculty] = await Promise.all([
+  const within = (rows) => rows.filter((r) => r.name?.toLowerCase().includes(q.toLowerCase()));
+  // The prefix searches stay: they find someone added in the last few minutes.
+  const [studentsByName, studentsByNumber, faculty, students, staff] = await Promise.all([
     Promise.all(variants.map((v) => byPrefix('students', 'name', v))),
     byPrefix('students', 'enrollmentKey', q.toUpperCase()),
     Promise.all(variants.map((v) => byPrefix('faculty', 'name', v))),
+    everyone(iid, 'students').then(within),
+    everyone(iid, 'faculty').then(within),
   ]);
-  const unique = (rows) => [...new Map(rows.flat().filter((r) => all || r.status !== 'INACTIVE').map((r) => [r.id, r])).values()].slice(0, 5);
+  // Fresh rows come first and win: the remembered copy may still have an old name or status.
+  const unique = (rows) => {
+    const seen = new Map();
+    for (const r of rows.flat()) if (!seen.has(r.id)) seen.set(r.id, r);
+    return [...seen.values()].filter((r) => all || r.status !== 'INACTIVE').slice(0, 5);
+  };
   return {
-    students: unique([...studentsByName, studentsByNumber]),
-    faculty: unique(faculty),
+    students: unique([...studentsByName, studentsByNumber, students]),
+    faculty: unique([...faculty, staff]),
   };
 }
 

@@ -1,7 +1,7 @@
 import { collection, getDoc, getDocs, query, serverTimestamp, where, writeBatch } from 'firebase/firestore';
 import { createUserWithEmailAndPassword, sendPasswordResetEmail, signOut } from 'firebase/auth';
 import { auth, db, secondaryAuth } from './firebase';
-import { isOpen } from './calc';
+import { isOpen, slotLocks } from './calc';
 import { tcol, tdoc } from './tenant';
 
 export const list = async (q) => (await getDocs(q)).docs.map((d) => ({ id: d.id, ...d.data() }));
@@ -88,6 +88,36 @@ export async function setTeacherOnClasses(iid, facultyId, name, inactive, today)
   await updateInParts(iid, 'tasks', tasks, { facultyName: shown });
   await updateInParts(iid, 'teachingAssignments', assignments, { facultyName: shown, teacherInactive: inactive });
 }
+
+// A section's running classes. teacherInactive is also set for a teacher deactivated before assignments carried the flag.
+export async function sectionClasses(iid, sectionId) {
+  const [rows, faculty] = await Promise.all([
+    list(query(tcol(iid, 'teachingAssignments'), where('sectionId', '==', sectionId), where('active', '==', true))),
+    list(tcol(iid, 'faculty'))]);
+  const F = byId(faculty);
+  return rows.map((a) => ({ ...a, teacherInactive: a.teacherInactive || F[a.facultyId]?.status !== 'ACTIVE' }));
+}
+
+// Removes timetable periods: their substitute or cancelled days from today on, then the periods and their locks.
+// A substitute's class is shown from the booking itself, so a booking left behind still sends them to it.
+// Bookings go first, so a run that stops part way can still find them through the periods. `log` joins the first period batch.
+export async function removeSlots(iid, slots, today, log) {
+  if (!slots.length) return;
+  const coming = await list(query(tcol(iid, 'timetableChanges'), where('date', '>=', today)));
+  for (const part of chunk(coming.filter((c) => slots.some((s) => s.id === c.slotId)), 100)) {
+    const batch = writeBatch(db);
+    part.forEach((c) => batch.delete(tdoc(iid, 'timetableChanges', c.id)));
+    await batch.commit();
+  }
+  for (const [i, part] of chunk(slots, 100).entries()) {
+    const batch = writeBatch(db);
+    if (i === 0) log?.(batch);
+    part.forEach((s) => { slotLocks(s).forEach((id) => batch.delete(tdoc(iid, 'timetableLocks', id))); batch.delete(tdoc(iid, 'timetableSlots', s.id)); });
+    await batch.commit();
+  }
+}
+export const removeFromTimetable = async (iid, assignmentId, today) =>
+  removeSlots(iid, await list(query(tcol(iid, 'timetableSlots'), where('assignmentId', '==', assignmentId))), today);
 
 // Creates the Auth account with a random password nobody sees; the person sets their own
 // through the reset email. Runs on a second app instance so the admin stays signed in.

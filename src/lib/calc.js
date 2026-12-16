@@ -53,6 +53,30 @@ export function isOpen(d, refs) {
 // Students move within their own course and department; an older section with no department matches on course alone.
 export const sameClassGroup = (a, b) => a.courseId === b.courseId && (!a.departmentId || !b.departmentId || a.departmentId === b.departmentId);
 
+// The one rule for "does this belong under that?": every dropdown that narrows by a parent uses it. A record from before
+// it had a parent (a department with no course) fits under any.
+export const underParent = (record, field, value) => !value || !record[field] || record[field] === value;
+
+// The timetable as it stands today. A period keeps its own copy of the names, which can be out of date.
+export const currentSlots = (slots, subjects, faculty, assignments) => slots.map((s) => {
+  const teacher = faculty[s.facultyId];
+  const ended = assignments[s.assignmentId]?.active === false;
+  return {
+    ...s, ended, subjectName: subjects[s.subjectId]?.name ?? s.subjectName,
+    facultyName: ended || teacher?.status === 'INACTIVE' ? 'No teacher' : teacher?.name ?? s.facultyName,
+  };
+});
+
+// Faculty attendance: pressing the chosen status again takes it back. '' means "clear the saved mark".
+export function pickMark(picks, id, status, saved) {
+  const { [id]: now, ...rest } = picks;
+  const next = (now ?? saved) === status ? '' : status;
+  return next === (saved ?? '') ? rest : { ...rest, [id]: next };
+}
+
+// One subject entered twice. A theory paper and its lab can share a name, so the code must match as well.
+export const sameSubject = (a, b) => !!a && !!b && ['name', 'code'].every((k) => String(a[k] ?? '').trim().toLowerCase() === String(b[k] ?? '').trim().toLowerCase());
+
 export function academicYear(raw) {
   const m = String(raw ?? '').trim().match(/^(\d{4})\s*-\s*(\d{4})$/);
   return m && Number(m[2]) > Number(m[1]) ? `${m[1]}-${m[2]}` : '';

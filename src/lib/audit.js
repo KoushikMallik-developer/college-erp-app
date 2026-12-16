@@ -37,6 +37,11 @@ export function describeAction(action) {
   return `${verb} ${NOUN[noun] ?? `${/^[aeiou]/.test(plain) ? 'an' : 'a'} ${plain}`}`;
 }
 
+// Assignment entries written before the name was recorded hold only the teacher's id (and the replaced assignment's).
+export function withTeacherName({ facultyId, replaced, ...rest } = {}, names) {
+  return facultyId ? { name: names[facultyId] ?? 'a teacher since removed', ...rest } : rest;
+}
+
 export function platformAudit(batch, uid, action, institutionId, metadata = {}) {
   const ref = doc(collection(db, 'platformAuditLogs'));
   batch.set(ref, { actorUid: uid, action, institutionId, metadata, timestamp: serverTimestamp(), updatedAt: serverTimestamp() });

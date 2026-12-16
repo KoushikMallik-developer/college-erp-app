@@ -4,8 +4,8 @@ import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { tcol, tdoc } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
-import { taughtIn } from '../../lib/calc';
-import { byId, list, openFilter, setSubjectNameOnClasses } from '../../lib/data';
+import { sameSubject, taughtIn } from '../../lib/calc';
+import { byId, list, openFilter, removeFromTimetable, setSubjectNameOnClasses } from '../../lib/data';
 import { Alert, Badge, Button, Loading, Modal, PageHeader, SearchBox, Select, Table, Tabs, hasText, toOptions, useAction, useAsync, useForm, useConfirm } from '../../components/ui';
 import CrudPage from './CrudPage';
 
@@ -94,21 +94,22 @@ export default function Academics() {
 // A teacher is never edited on an assignment: a replacement creates a new one and deactivates the old one,
 // so the old teacher loses write access and the new teacher gets their own attendance documents.
 function Assignments() {
-  const { iid, uid } = useCtx();
+  const { iid, uid, today } = useCtx();
   const [mode, setMode] = useState(null); // { replace?: assignment }
   const [q, setQ] = useState('');
   const { data, loading, error, reload } = useAsync(async () => {
     const [open, assignments, faculty, subjects, sections, courses, departments, semesters] = await Promise.all([
       openFilter(iid),
       list(query(tcol(iid, 'teachingAssignments'), orderBy('createdAt', 'desc'))),
-      list(query(tcol(iid, 'faculty'), where('status', '==', 'ACTIVE'))).then((rows) => rows.sort((x, y) => x.name.localeCompare(y.name))),
+      list(tcol(iid, 'faculty')),
       list(tcol(iid, 'subjects')),
       list(tcol(iid, 'sections')),
       list(tcol(iid, 'courses')),
       list(tcol(iid, 'departments')),
       list(tcol(iid, 'semesters')),
     ]);
-    return { open, assignments, faculty, subjects, sections, C: byId(courses), D: byId(departments), SM: byId(semesters), S: byId(subjects), SE: byId(sections) };
+    const active = faculty.filter((f) => f.status === 'ACTIVE').sort((x, y) => x.name.localeCompare(y.name));
+    return { open, assignments, faculty: active, F: byId(faculty), subjects, sections, C: byId(courses), D: byId(departments), SM: byId(semesters), S: byId(subjects), SE: byId(sections) };
   }, [iid]);
   const action = useAction();
   const confirm = useConfirm();
@@ -117,10 +118,15 @@ function Assignments() {
   if (error) return <Alert kind="error">{error.message}</Alert>;
 
   const subjectOf = (a) => data.S[a.subjectId]?.name ?? a.subjectName ?? '—';
-  const statusOf = (a) => (!a.active ? 'Replaced / ended' : a.teacherInactive ? 'Needs a teacher' : 'Active');
+  const teacherOf = (a) => data.F[a.facultyId]?.name ?? a.facultyName;
+  // Read from the teacher's own record: an assignment made inactive before the flag existed does not carry it.
+  const needsTeacher = (a) => a.teacherInactive || data.F[a.facultyId]?.status !== 'ACTIVE';
+  const statusOf = (a) => (!a.active ? 'Replaced / ended' : needsTeacher(a) ? 'Needs a teacher' : 'Active');
 
   const deactivate = (a) =>
     action.run(async () => {
+      // Its timetable periods go first, or the week still shows a class that nobody takes.
+      await removeFromTimetable(iid, a.id, today());
       const batch = writeBatch(db);
       audit(batch, { iid, uid }, 'ASSIGNMENT_DEACTIVATED', 'teachingAssignments', a.id, { name: `${a.subjectName} — ${a.facultyName}` });
       batch.update(tdoc(iid, 'teachingAssignments', a.id), { active: false, endedAt: serverTimestamp(), updatedAt: serverTimestamp() });
@@ -137,20 +143,20 @@ function Assignments() {
       </div>
       <Table
         filter={false}
-        rows={data.assignments.filter((a) => hasText(q, subjectOf(a), data.SE[a.sectionId]?.name, a.facultyName, statusOf(a)))}
+        rows={data.assignments.filter((a) => hasText(q, subjectOf(a), data.SE[a.sectionId]?.name, teacherOf(a), statusOf(a)))}
         empty={q.trim() ? 'Nothing matches your search.' : undefined}
         columns={[
           { key: 'subject', label: 'Subject', text: subjectOf, render: subjectOf },
           { key: 'section', label: 'Section', text: (a) => data.SE[a.sectionId]?.name ?? '', render: (a) => data.SE[a.sectionId]?.name ?? '—' },
-          { key: 'facultyName', label: 'Teacher' },
+          { key: 'facultyName', label: 'Teacher', text: teacherOf, render: teacherOf },
           { key: 'createdAt', label: 'From', text: (a) => a.createdAt?.toMillis?.() ?? 0, render: (a) => day(a.createdAt) },
           { key: 'endedAt', label: 'Until', text: (a) => a.endedAt?.toMillis?.() ?? 0, render: (a) => day(a.endedAt) },
-          { key: 'active', label: 'Status', text: statusOf, render: (a) => (!a.active ? <Badge>Replaced / ended</Badge> : a.teacherInactive ? <Badge kind="warn">Needs a teacher</Badge> : <Badge kind="ok">Active</Badge>) },
+          { key: 'active', label: 'Status', text: statusOf, render: (a) => (!a.active ? <Badge>Replaced / ended</Badge> : needsTeacher(a) ? <Badge kind="warn">Needs a teacher</Badge> : <Badge kind="ok">Active</Badge>) },
         ]}
         actions={(a) => a.active && (
           <>
             <Button small onClick={() => setMode({ replace: a })}>Replace teacher</Button>{' '}
-            <Button small variant="danger" disabled={action.busy} onClick={() => confirm.ask({ title: 'End this assignment?', body: `${a.teacherInactive ? 'This class of' : `${a.facultyName} stops teaching`} ${data.S[a.subjectId]?.name ?? a.subjectName}${a.teacherInactive ? ' is closed' : ''}. Past attendance and marks stay.`, label: 'End assignment' }, () => deactivate(a))}>End</Button>
+            <Button small variant="danger" disabled={action.busy} onClick={() => confirm.ask({ title: 'End this assignment?', body: `${needsTeacher(a) ? 'This class of' : `${teacherOf(a)} stops teaching`} ${subjectOf(a)}${needsTeacher(a) ? ' is closed' : ''}. Its timetable periods are removed. Past attendance and marks stay.`, label: 'End assignment' }, () => deactivate(a))}>End</Button>
           </>
         )}
       />
@@ -167,6 +173,7 @@ function AssignForm({ data, replace, onClose }) {
   });
   const { busy, error, run } = useAction();
   const F = byId(data.faculty);
+  const teacherName = (a) => data.F[a.facultyId]?.name ?? a.facultyName;
   // Several courses can have a subject with the same name, so say which course, code and semester each one is.
   const sectionOptions = data.sections.filter((x) => data.open(x) || x.id === replace?.sectionId)
     .map((x) => ({ value: x.id, label: [x.name, data.C[x.courseId]?.name, data.D[x.departmentId]?.name, data.SM[x.semesterId]?.name].filter(Boolean).join(' · ') }));
@@ -179,9 +186,11 @@ function AssignForm({ data, replace, onClose }) {
     e.preventDefault();
     run(async () => {
       if (replace && values.facultyId === replace.facultyId) throw new Error('Choose a different teacher.');
-      // A class has one teacher; a second one would make its register and timetable ambiguous.
-      const taken = !replace && data.assignments.find((x) => x.active && x.subjectId === values.subjectId && x.sectionId === values.sectionId);
-      if (taken) throw new Error(`${taken.facultyName} already teaches this subject in this section. Use Replace teacher on that row.`);
+      // A class has one teacher; a second one would make its register and timetable ambiguous. Read now, not from when the
+      // page opened, and catch the same subject entered twice.
+      const same = (x) => x.subjectId === values.subjectId || sameSubject(data.S[x.subjectId], data.S[values.subjectId]);
+      const taken = !replace && (await list(query(tcol(iid, 'teachingAssignments'), where('sectionId', '==', values.sectionId)))).find((x) => x.active && same(x));
+      if (taken) throw new Error(`${teacherName(taken)} already teaches this subject in this section. Use Replace teacher on that row.`);
       const section = data.SE[values.sectionId];
       const faculty = F[values.facultyId];
       const subject = data.S[values.subjectId];

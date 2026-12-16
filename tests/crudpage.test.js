@@ -178,3 +178,14 @@ it('refuses values that do not make sense together', async () => {
   expect(text).toContain('Pass marks cannot be more than the maximum marks.');
   expect(state.committed).not.toHaveBeenCalled();
 });
+
+it('a number below the lowest allowed is refused even when the browser lets it through', async () => {
+  const numbers = { ...config, fields: [{ name: 'duration', label: 'Duration', type: 'number', min: 1, default: -3 }] };
+  state.updated.mockClear();
+  await withPage(numbers, async (el) => {
+    await click(el, 'Edit');
+    await submitForm();
+    expect(document.body.textContent).toContain('Duration cannot be less than 1.');
+  });
+  expect(state.updated).not.toHaveBeenCalled();
+});

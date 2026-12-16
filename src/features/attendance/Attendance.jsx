@@ -5,7 +5,7 @@ import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { ROLES, isWardRole, tcol, tdoc } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
-import { MIN_ATTENDANCE, STATUSES, attendanceAdvice, attendanceBySubject, attendanceEntries, dayBefore, defaultPeriod, groupByCost, percent, periodChoices, planAttendanceWrites, recordKey, toCsv } from '../../lib/calc';
+import { MIN_ATTENDANCE, STATUSES, attendanceAdvice, attendanceBySubject, attendanceEntries, dayBefore, defaultPeriod, groupByCost, percent, periodChoices, pickMark, planAttendanceWrites, recordKey, toCsv } from '../../lib/calc';
 import { byId, list, openClasses } from '../../lib/data';
 import { searchPeople } from '../../components/SearchPalette';
 import { Alert, Badge, Button, Input, Loading, PageHeader, Select, Table, Tabs, downloadCsv, useAction, useAsync, linkBtn, linkList } from '../../components/ui';
@@ -197,9 +197,9 @@ function FacultyRegister() {
       const batch = writeBatch(db);
       audit(batch, { iid, uid }, 'FACULTY_ATTENDANCE_SAVED', 'facultyAttendance', date, { date, marked: Object.keys(picked).length });
       for (const [facultyId, status] of Object.entries(picked)) {
-        batch.set(tdoc(iid, 'facultyAttendance', `${facultyId}_${date}`), {
-          facultyId, date, status, markedBy: uid, updatedAt: serverTimestamp(),
-        });
+        const mark = tdoc(iid, 'facultyAttendance', `${facultyId}_${date}`);
+        if (status) batch.set(mark, { facultyId, date, status, markedBy: uid, updatedAt: serverTimestamp() });
+        else batch.delete(mark);
       }
       await batch.commit();
       setPicked({});
@@ -221,14 +221,13 @@ function FacultyRegister() {
               { key: 'name', label: 'Name' },
               { key: 'employeeCode', label: 'Code' },
               { key: 'status', label: 'Status', render: (f) => (
-                // Pressing the status just chosen takes it back; one already saved can be changed but not cleared.
-                <StatusButtons value={picked[f.id] ?? data.saved[f.id]?.status} onChange={(v) => setPicked(({ [f.id]: now, ...rest }) => (now === v ? rest : { ...rest, [f.id]: v }))} />
+                <StatusButtons value={picked[f.id] ?? data.saved[f.id]?.status} onChange={(v) => setPicked((p) => pickMark(p, f.id, v, data.saved[f.id]?.status))} />
               ) },
             ]}
           />
           <div className="row mt-3">
             <Button variant="primary" disabled={busy || !Object.keys(picked).length} onClick={save}>Save faculty attendance</Button>
-            {!Object.keys(picked).length && <span className="muted">Choose Present, Absent or Leave for at least one person to save.</span>}
+            <span className="muted">{Object.keys(picked).length ? 'Press Save to keep your changes.' : 'Choose Present, Absent or Leave. Press the chosen one again to clear it.'}</span>
           </div>
         </>
       )}

@@ -511,6 +511,12 @@ describe('admin clean-up, locks after publish, and the rest of the rules', () =>
     await assertFails(setDoc(doc(as('ca1'), ...P('c1', 'facultyAttendance', 'oops')), rec));
     await assertFails(setDoc(doc(as('ca1'), ...P('c1', 'facultyAttendance', 'f1_2026-10-30')), { ...rec, date: '2026-10-30', status: 'LATE' }));
     await assertFails(setDoc(doc(as('fac1'), ...P('c1', 'facultyAttendance', 'f1_2026-10-31')), rec));
+    await assertFails(deleteDoc(doc(as('fac1'), ...P('c1', 'facultyAttendance', 'f1_2026-10-31'))));
+    await assertSucceeds(deleteDoc(doc(as('ca1'), ...P('c1', 'facultyAttendance', 'f1_2026-10-31'))));
+    await assertFails(setDoc(doc(as('ca1'), ...P('c1', 'courses', 'neg')), { name: 'x', duration: -3 }));
+    await assertSucceeds(setDoc(doc(as('ca1'), ...P('c1', 'courses', 'neg')), { name: 'x', duration: 8 }));
+    await assertFails(updateDoc(doc(as('ca1'), ...P('c1', 'courses', 'neg')), { duration: 0 }));
+    await assertSucceeds(deleteDoc(doc(as('ca1'), ...P('c1', 'courses', 'neg'))));
   });
 
   it('college settings: only the super admin, only the allowed fields', async () => {

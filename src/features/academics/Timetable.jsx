@@ -4,8 +4,8 @@ import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { ROLES, isAdminRole, tcol, tdoc } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
-import { currentEnrollment, generateTimetable, periodTimes, roomKey, slotLocks } from '../../lib/calc';
-import { byId, chunk, list, openFilter } from '../../lib/data';
+import { currentEnrollment, currentSlots, generateTimetable, periodTimes, roomKey, slotLocks } from '../../lib/calc';
+import { byId, chunk, list, openFilter, removeSlots, sectionClasses } from '../../lib/data';
 import { Alert, Button, Input, Loading, Modal, PageHeader, Select, Table, toOptions, useAction, useAsync, useForm, checkCls } from '../../components/ui';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -46,7 +46,7 @@ function Grid({ slots, sections, onPick }) {
                       {onPick ? (
                         <Button small onClick={() => onPick(s)}>{s.subjectName}</Button>
                       ) : <strong>{s.subjectName}</strong>}
-                      <div className="muted">{s.facultyName} · {s.room}{sections ? ` · ${sections[s.sectionId]?.name ?? ''}` : ''}</div>
+                      <div className="muted">{s.facultyName}{s.ended && ' (assignment ended)'} · {s.room}{sections ? ` · ${sections[s.sectionId]?.name ?? ''}` : ''}</div>
                     </div>
                   ))}
                   {onPick && !at(i + 1, p).length && (
@@ -87,10 +87,12 @@ function AdminTimetable() {
     const [open, rows] = await Promise.all([openFilter(iid), list(tcol(iid, 'sections'))]);
     return rows.map((s) => ({ ...s, open: open(s) }));
   }, [iid]);
-  const slots = useAsync(
-    () => (sectionId ? list(query(tcol(iid, 'timetableSlots'), where('sectionId', '==', sectionId))) : Promise.resolve([])),
-    [iid, sectionId],
-  );
+  const slots = useAsync(async () => {
+    if (!sectionId) return [];
+    const ofSection = (name) => list(query(tcol(iid, name), where('sectionId', '==', sectionId)));
+    const [rows, assignments, subjects, faculty] = await Promise.all([ofSection('timetableSlots'), ofSection('teachingAssignments'), list(tcol(iid, 'subjects')), list(tcol(iid, 'faculty'))]);
+    return currentSlots(rows, byId(subjects), byId(faculty), byId(assignments));
+  }, [iid, sectionId]);
   if (sections.loading) return <Loading />;
   return (
     <>
@@ -124,10 +126,10 @@ function NoTeacher({ rows, not }) {
 }
 
 function SlotForm({ slot, onClose }) {
-  const { iid, uid } = useCtx();
+  const { iid, uid, today } = useCtx();
   const isNew = !slot.id;
   const assignments = useAsync(
-    () => list(query(tcol(iid, 'teachingAssignments'), where('sectionId', '==', slot.sectionId), where('active', '==', true))),
+    () => sectionClasses(iid, slot.sectionId),
     [iid, slot.sectionId],
   );
   const { values, bind } = useForm({
@@ -173,11 +175,8 @@ function SlotForm({ slot, onClose }) {
 
   const remove = () =>
     run(async () => {
-      const batch = writeBatch(db);
-      audit(batch, { iid, uid }, 'SLOT_DELETED', 'timetableSlots', slot.id, { name: `${slot.subjectName} — ${slot.facultyName}`, when: `${DAYS[slot.dayOfWeek - 1]} period ${slot.period}` });
-      slotLocks(slot).forEach((id) => batch.delete(tdoc(iid, 'timetableLocks', id)));
-      batch.delete(tdoc(iid, 'timetableSlots', slot.id));
-      await batch.commit();
+      await removeSlots(iid, [slot], today(), (batch) =>
+        audit(batch, { iid, uid }, 'SLOT_DELETED', 'timetableSlots', slot.id, { name: `${slot.subjectName} — ${slot.facultyName}`, when: `${DAYS[slot.dayOfWeek - 1]} period ${slot.period}` }));
       onClose(true);
     });
 
@@ -291,9 +290,9 @@ const WHY = {
 };
 
 function Generate({ sectionId, onClose }) {
-  const { iid } = useCtx();
+  const { iid, today } = useCtx();
   const assignments = useAsync(
-    () => list(query(tcol(iid, 'teachingAssignments'), where('sectionId', '==', sectionId), where('active', '==', true))), [iid, sectionId],
+    () => sectionClasses(iid, sectionId), [iid, sectionId],
   );
   const { values, bind, set } = useForm({ rooms: '', start: '09:00', end: '15:00', mins: '45', days: [1, 2, 3, 4, 5], perWeek: {}, clear: false });
   const [plan, setPlan] = useState(null);
@@ -342,11 +341,7 @@ function Generate({ sectionId, onClose }) {
     run(async () => {
       const byAssignment = byId(assignments.data);
       // The old week goes first, so its places are free for the new one.
-      for (const part of chunk(plan.remove, 100)) {
-        const batch = writeBatch(db);
-        part.forEach((x) => { slotLocks(x).forEach((id) => batch.delete(tdoc(iid, 'timetableLocks', id))); batch.delete(tdoc(iid, 'timetableSlots', x.id)); });
-        await batch.commit();
-      }
+      await removeSlots(iid, plan.remove, today());
       const items = plan.placements.map((pl) => {
         const a = byAssignment[pl.id];
         return {

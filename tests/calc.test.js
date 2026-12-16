@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dayBefore, splitPromotion, addDays, overdueDays, toCsv, csvEscape, leaveOverlaps, parseCsv, applyChanges, attendanceAdvice, validLink, taskState, feeBalance, feeDebtors, validAmount, docRows, cgpa, DEFAULT_SCALE, gpa, parseGradeScale, scaleOf, classAlerts, classNow, defaultPeriod, periodChoices, academicYear, sameClassGroup, taughtIn, generateTimetable, nowIn, periodTimes, slotLocks, attendanceBySubject, attendanceEntries, attendanceStreak, checkExam, groupByCost, computeResult, classLine, currentEnrollment, isOpen, enrollmentKey, percent, planAttendanceWrites, loginEmail, recordKey, roomKey, todayIn, validTimeZone } from '../src/lib/calc';
+import { dayBefore, splitPromotion, addDays, overdueDays, toCsv, csvEscape, leaveOverlaps, parseCsv, applyChanges, attendanceAdvice, validLink, taskState, feeBalance, feeDebtors, validAmount, docRows, cgpa, DEFAULT_SCALE, gpa, parseGradeScale, scaleOf, classAlerts, classNow, defaultPeriod, periodChoices, academicYear, currentSlots, sameSubject, pickMark, underParent, sameClassGroup, taughtIn, generateTimetable, nowIn, periodTimes, slotLocks, attendanceBySubject, attendanceEntries, attendanceStreak, checkExam, groupByCost, computeResult, classLine, currentEnrollment, isOpen, enrollmentKey, percent, planAttendanceWrites, loginEmail, recordKey, roomKey, todayIn, validTimeZone } from '../src/lib/calc';
 
 describe('attendance', () => {
   it('excludes leave from the percentage', () => {
@@ -475,4 +475,32 @@ it('a class is promoted only within its own course and department', () => {
   expect(sameClassGroup(from, { courseId: 'c1', departmentId: 'd2' })).toBe(false);
   expect(sameClassGroup(from, { courseId: 'c2', departmentId: 'd1' })).toBe(false);
   expect(sameClassGroup(from, { courseId: 'c1' })).toBe(true); // an older section with no department
+});
+
+it('a record with no parent fits under any, and every other one only under its own', () => {
+  expect(underParent({ courseId: 'c1' }, 'courseId', 'c1')).toBe(true);
+  expect(underParent({ courseId: 'c2' }, 'courseId', 'c1')).toBe(false);
+  expect(underParent({}, 'courseId', 'c1')).toBe(true);
+  expect(underParent({ courseId: 'c2' }, 'courseId', '')).toBe(true);
+});
+
+it('the timetable shows names as they are today, and says when nobody takes a class', () => {
+  const slot = { subjectId: 's', subjectName: 'Mechanics ureqc', facultyId: 'f', facultyName: 'Old', assignmentId: 'a' };
+  const [now] = currentSlots([slot], { s: { name: 'Mechanics' } }, { f: { name: 'Meera', status: 'ACTIVE' } }, { a: { active: true } });
+  expect([now.subjectName, now.facultyName, now.ended]).toEqual(['Mechanics', 'Meera', false]);
+  expect(currentSlots([slot], {}, { f: { name: 'Meera', status: 'INACTIVE' } }, {})[0].facultyName).toBe('No teacher');
+  expect(currentSlots([slot], {}, {}, { a: { active: false } })[0]).toMatchObject({ facultyName: 'No teacher', ended: true, subjectName: 'Mechanics ureqc' });
+});
+
+it('pressing the chosen faculty status again takes it back, and clears a saved mark', () => {
+  expect(pickMark({}, 'f', 'PRESENT', undefined)).toEqual({ f: 'PRESENT' });
+  expect(pickMark({ f: 'PRESENT' }, 'f', 'PRESENT', undefined)).toEqual({});
+  expect(pickMark({}, 'f', 'ABSENT', 'ABSENT')).toEqual({ f: '' }); // clear what was saved
+  expect(pickMark({ f: '' }, 'f', 'ABSENT', 'ABSENT')).toEqual({}); // and undo the clearing
+});
+
+it('the same subject entered twice is one, but a lab with its own code is not', () => {
+  expect(sameSubject({ name: 'Physics', code: 'PH101' }, { name: ' physics', code: 'ph101 ' })).toBe(true);
+  expect(sameSubject({ name: 'Physics', code: 'PH101' }, { name: 'Physics', code: 'PH101L' })).toBe(false);
+  expect(sameSubject(undefined, { name: 'Physics' })).toBe(false);
 });

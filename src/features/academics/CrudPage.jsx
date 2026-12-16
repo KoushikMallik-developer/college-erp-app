@@ -4,6 +4,7 @@ import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { tcol, tdoc } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
+import { underParent } from '../../lib/calc';
 import { byId, list, openFilter } from '../../lib/data';
 import { DATASETS } from '../../lib/backup';
 import { Alert, Badge, Button, Input, Loading, Modal, Select, SearchBox, Switch, Table, hasText, useAction, useAsync, useForm, useConfirm } from '../../components/ui';
@@ -81,7 +82,7 @@ export default function CrudPage({ config }) {
         {refFields.map((f) => (
           <select key={f.name} className="w-auto" aria-label={`Filter by ${f.label.toLowerCase()}`} value={filters[f.name] ?? ''} onChange={(e) => setFilters((s) => ({ ...s, [f.name]: e.target.value, ...Object.fromEntries(refFields.filter((x) => x.within === f.name).map((x) => [x.name, ''])) }))}>
             <option value="">All {f.label.toLowerCase()}s</option>
-            {Object.values(data.lookups[f.name]).filter((o) => !f.within || !filters[f.within] || o[f.within] === filters[f.within]).sort((x, y) => String(x[f.ref.label ?? 'name']).localeCompare(String(y[f.ref.label ?? 'name']))).map((o) => <option key={o.id} value={o.id}>{o[f.ref.label ?? 'name']}</option>)}
+            {Object.values(data.lookups[f.name]).filter((o) => !f.within || underParent(o, f.within, filters[f.within])).sort((x, y) => String(x[f.ref.label ?? 'name']).localeCompare(String(y[f.ref.label ?? 'name']))).map((o) => <option key={o.id} value={o.id}>{o[f.ref.label ?? 'name']}</option>)}
           </select>
         ))}
         {hasStatus && <Switch label="Show inactive" checked={showOld} onChange={setShowOld} />}
@@ -137,8 +138,11 @@ function RecordForm({ config, record, rows, lookups, open, onClose }) {
         const src = lookups[f.name][data[f.name]];
         if (src && f.copy) for (const [to, from] of Object.entries(f.copy)) if (src[from] !== undefined) data[to] = src[from]; // an older record may lack the field; the database refuses undefined
       }
+      // The browser's own min can be edited away, so it is checked again here.
+      const low = config.fields.find((f) => f.type === 'number' && f.min !== undefined && !(data[f.name] >= f.min));
+      if (low) throw new Error(`${low.label} cannot be less than ${low.min}.`);
       for (const name of config.unique ?? []) {
-        const same = rows.find((r) => r.id !== record.id && (!config.scope || r[config.scope] === data[config.scope]) && String(r[name] ?? '').toLowerCase() === String(data[name]).toLowerCase());
+        const same = rows.find((r) => r.id !== record.id && (!config.scope || underParent(r, config.scope, data[config.scope])) && String(r[name] ?? '').toLowerCase() === String(data[name]).toLowerCase());
         if (same) throw new Error(`Another ${config.singular} (${same.name ?? same.label}) already has the ${config.fields.find((f) => f.name === name).label.toLowerCase()} ${data[name]}.`);
       }
       const problem = config.check?.(data, lookups);
@@ -169,7 +173,7 @@ function RecordForm({ config, record, rows, lookups, open, onClose }) {
 
   const options = (f) =>
     f.ref
-      ? Object.values(lookups[f.name]).filter((d) => (open(d) || d.id === record[f.name]) && (!f.within || !values[f.within] || d[f.within] === values[f.within])).map((d) => ({ value: d.id, label: d[f.ref.label ?? 'name'] ?? d.id }))
+      ? Object.values(lookups[f.name]).filter((d) => (open(d) || d.id === record[f.name]) && (!f.within || underParent(d, f.within, values[f.within]))).map((d) => ({ value: d.id, label: d[f.ref.label ?? 'name'] ?? d.id }))
       : f.options;
 
   return (
