@@ -1,4 +1,4 @@
-import { collection, getDoc, getDocs, query, serverTimestamp, where, writeBatch } from 'firebase/firestore';
+import { collection, getDoc, getDocs, limit, query, serverTimestamp, where, writeBatch } from 'firebase/firestore';
 import { createUserWithEmailAndPassword, sendPasswordResetEmail, signOut } from 'firebase/auth';
 import { auth, db, secondaryAuth } from './firebase';
 import { isOpen, slotLocks } from './calc';
@@ -118,6 +118,27 @@ export async function removeSlots(iid, slots, today, log) {
 }
 export const removeFromTimetable = async (iid, assignmentId, today) =>
   removeSlots(iid, await list(query(tcol(iid, 'timetableSlots'), where('assignmentId', '==', assignmentId))), today);
+
+// What was recorded under a teaching assignment.
+async function assignmentHistory(iid, id) {
+  const any = async (q) => (await list(query(q, limit(1)))).length;
+  const under = (name) => query(tcol(iid, name), where('assignmentId', '==', id));
+  const found = await Promise.all([
+    any(under('studentAttendance')), any(under('classSessions')), any(under('studentMarks')), any(under('tasks')),
+    any(tcol(iid, 'teachingAssignments', id, 'documents'))]);
+  return [...new Set(['attendance', 'attendance', 'marks', 'posted assignments', 'study materials'].filter((_, i) => found[i]))];
+}
+
+// An ended assignment with anything recorded under it stays, or those records would belong to no class.
+export async function deleteAssignment(iid, id, today, log) {
+  const used = await assignmentHistory(iid, id);
+  if (used.length) throw new Error(`This assignment has ${used.join(', ')}, so it cannot be deleted. It stays as the record of who taught the class.`);
+  await removeFromTimetable(iid, id, today); // one ended before End removed periods may still have some
+  const batch = writeBatch(db);
+  log(batch);
+  batch.delete(tdoc(iid, 'teachingAssignments', id));
+  await batch.commit();
+}
 
 // Creates the Auth account with a random password nobody sees; the person sets their own
 // through the reset email. Runs on a second app instance so the admin stays signed in.

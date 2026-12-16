@@ -74,6 +74,12 @@ it('tells an already inactive record what still holds it, not to make it inactiv
   expect(text).not.toContain('Make it inactive instead');
 });
 
+it('says ended teaching assignments count too, when they are what holds the record', async () => {
+  const text = await pressDelete(['teachingAssignments'], { ...config, usedBy: [['teachingAssignments', 'subjectId']] });
+  expect(text).toContain('used by teaching assignments');
+  expect(text).toContain('end and delete them under Teaching assignments');
+});
+
 it('search narrows the list by what is shown', async () => {
   state.linked = [];
   await withPage(config, async (el) => {

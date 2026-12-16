@@ -5,7 +5,7 @@ import { useCtx } from '../../app/AuthProvider';
 import { tcol, tdoc } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
 import { sameSubject, taughtIn } from '../../lib/calc';
-import { byId, list, openFilter, removeFromTimetable, setSubjectNameOnClasses } from '../../lib/data';
+import { byId, deleteAssignment, list, openFilter, removeFromTimetable, setSubjectNameOnClasses } from '../../lib/data';
 import { Alert, Badge, Button, Loading, Modal, PageHeader, SearchBox, Select, Table, Tabs, hasText, toOptions, useAction, useAsync, useForm, useConfirm } from '../../components/ui';
 import CrudPage from './CrudPage';
 
@@ -134,6 +134,14 @@ function Assignments() {
       reload();
     });
 
+  // Only an ended one, and only if nothing was recorded under it: it then no longer holds its subject or section.
+  const remove = (a) =>
+    action.run(async () => {
+      await deleteAssignment(iid, a.id, today(), (batch) =>
+        audit(batch, { iid, uid }, 'ASSIGNMENT_DELETED', 'teachingAssignments', a.id, { name: `${subjectOf(a)} — ${teacherOf(a)}` }));
+      reload();
+    });
+
   return (
     <>
       <Alert kind="error">{action.error}</Alert>
@@ -153,12 +161,14 @@ function Assignments() {
           { key: 'endedAt', label: 'Until', text: (a) => a.endedAt?.toMillis?.() ?? 0, render: (a) => day(a.endedAt) },
           { key: 'active', label: 'Status', text: statusOf, render: (a) => (!a.active ? <Badge>Replaced / ended</Badge> : needsTeacher(a) ? <Badge kind="warn">Needs a teacher</Badge> : <Badge kind="ok">Active</Badge>) },
         ]}
-        actions={(a) => a.active && (
+        actions={(a) => (!a.active ? (
+          <Button small variant="danger" disabled={action.busy} onClick={() => confirm.ask({ title: 'Delete this assignment?', body: `${subjectOf(a)}, ${teacherOf(a)}, is removed for good. One with attendance, marks, posted work or materials cannot be deleted.`, label: 'Delete' }, () => remove(a))}>Delete</Button>
+        ) : (
           <>
             <Button small onClick={() => setMode({ replace: a })}>Replace teacher</Button>{' '}
             <Button small variant="danger" disabled={action.busy} onClick={() => confirm.ask({ title: 'End this assignment?', body: `${needsTeacher(a) ? 'This class of' : `${teacherOf(a)} stops teaching`} ${subjectOf(a)}${needsTeacher(a) ? ' is closed' : ''}. Its timetable periods are removed. Past attendance and marks stay.`, label: 'End assignment' }, () => deactivate(a))}>End</Button>
           </>
-        )}
+        ))}
       />
       {confirm.dialog}
       {mode && <AssignForm data={data} replace={mode.replace} onClose={(saved) => { setMode(null); if (saved) reload(); }} />}

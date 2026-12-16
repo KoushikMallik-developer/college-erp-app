@@ -65,7 +65,9 @@ export default function CrudPage({ config }) {
       const instead = !hasStatus ? '' : r.status === 'INACTIVE'
         ? ` It is already inactive and hidden from new records. To delete it, first delete or move its ${users.join(', ')}.`
         : ' Make it inactive instead.';
-      throw new Error(`This ${config.singular} is used by ${users.join(', ')}, so it cannot be deleted.${instead}`);
+      // An ended assignment still holds its subject or section, which is not obvious from "used by".
+      const how = found.includes('teachingAssignments') ? ' Ended teaching assignments count too: end and delete them under Teaching assignments.' : '';
+      throw new Error(`This ${config.singular} is used by ${users.join(', ')}, so it cannot be deleted.${instead}${how}`);
     }
     const batch = writeBatch(db);
     audit(batch, { iid, uid }, `${config.singular.toUpperCase().replaceAll(' ', '_')}_DELETED`, config.collection, r.id, { name: r.name ?? r.label });

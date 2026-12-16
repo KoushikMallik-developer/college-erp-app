@@ -13,17 +13,17 @@ const data = vi.hoisted(() => ({
 // A query is the collection name and its filters, applied to the rows above.
 vi.mock('firebase/firestore', () => ({
   where: (field, op, value) => (r) => (op === '>=' ? r[field] >= value : r[field] === value),
-  query: (name, ...tests) => ({ name, tests }),
+  query: (from, ...tests) => (typeof from === 'string' ? { name: from, tests } : { name: from.name, tests: [...from.tests, ...tests] }),
   getDocs: async (q) => {
     const { name, tests = [] } = typeof q === 'string' ? { name: q } : q;
-    return { docs: data[name].filter((r) => tests.every((t) => t(r))).map((r) => ({ id: r.id, data: () => r })) };
+    return { docs: (data[name] ?? []).filter((r) => tests.every((t) => t(r))).map((r) => ({ id: r.id, data: () => r })) };
   },
   writeBatch: () => ({ delete: (path) => gone.push(path), commit: async () => {} }),
-  collection: () => 0, getDoc: () => 0, serverTimestamp: () => 0,
+  collection: () => 0, limit: () => () => true, getDoc: () => 0, serverTimestamp: () => 0,
 }));
 vi.mock('firebase/auth', () => ({}));
 vi.mock('../src/lib/firebase', () => ({ db: {} }));
-vi.mock('../src/lib/tenant', () => ({ tcol: (_, n) => n, tdoc: (_, n, id) => `${n}/${id}` }));
+vi.mock('../src/lib/tenant', () => ({ tcol: (_, ...path) => path.join('/'), tdoc: (_, n, id) => `${n}/${id}` }));
 
 it('ending a class removes only its own periods, locks and coming bookings', async () => {
   const { removeFromTimetable } = await import('../src/lib/data.js');
@@ -41,4 +41,20 @@ it('deleting one period takes its coming booking and writes its log entry with i
 it('a class of an inactive teacher is marked, even without the saved flag', async () => {
   const { sectionClasses } = await import('../src/lib/data.js');
   expect((await sectionClasses('i', 'sec')).map((a) => [a.id, a.teacherInactive])).toEqual([['a1', true], ['a2', false]]);
+});
+
+it('an assignment with anything recorded under it is not deleted, and one with nothing is', async () => {
+  const { deleteAssignment } = await import('../src/lib/data.js');
+  const del = () => deleteAssignment('i', 'a2', '2026-12-16', () => gone.push('log'));
+  const kinds = { studentAttendance: 'attendance', classSessions: 'attendance', studentMarks: 'marks', tasks: 'posted assignments', 'teachingAssignments/a2/documents': 'study materials' };
+  for (const [where, said] of Object.entries(kinds)) {
+    gone.length = 0;
+    data[where] = [{ id: 'x', assignmentId: 'a2' }];
+    await expect(del()).rejects.toThrow(`has ${said}, so`);
+    expect(gone).toEqual([]);
+    delete data[where];
+  }
+  data.timetableSlots = [];
+  await del();
+  expect(gone).toEqual(['log', 'teachingAssignments/a2']);
 });
