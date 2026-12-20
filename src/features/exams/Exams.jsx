@@ -4,8 +4,8 @@ import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { ROLES, isWardRole, tcol, tdoc } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
-import { cgpa, checkExam, computeResult, gpa, scaleOf, toCsv } from '../../lib/calc';
-import { byId, chunk, list, openFilter } from '../../lib/data';
+import { cgpa, checkExam, computeResult, gpa, scaleOf, toCsv, semesterLabels } from '../../lib/calc';
+import { byId, chunk, list, namedClasses, openFilter } from '../../lib/data';
 import ExamSchedule, { paperTime } from './ExamSchedule';
 import { Alert, Badge, Button, Input, Loading, Modal, PageHeader, Select, Table, Textarea, toOptions, downloadCsv, useAction, useAsync, useConfirm, useForm } from '../../components/ui';
 
@@ -52,8 +52,8 @@ function ExamForm({ exam, onClose }) {
   const { iid } = useCtx();
   const semesters = useAsync(async () => {
     if (exam) return []; // editing shows no semester dropdown
-    const [open, rows] = await Promise.all([openFilter(iid), list(tcol(iid, 'semesters'))]);
-    return rows.filter(open);
+    const open = await openFilter(iid);
+    return semesterLabels(open.semesters, byId(open.departments), byId(open.courses)).filter(open);
   }, [iid]);
   const { values, bind } = useForm({ name: exam?.name ?? '', type: exam?.type ?? '', semesterId: '', startDate: exam?.startDate ?? '', endDate: exam?.endDate ?? '' });
   const { busy, error, run } = useAction();
@@ -79,7 +79,7 @@ function ExamForm({ exam, onClose }) {
         <div className="form-grid">
           <Input label="Name" required {...bind('name')} />
           <Input label="Type" hint="e.g. Mid-term, Final" required {...bind('type')} />
-          {!exam && <Select label="Semester" required options={toOptions(semesters.data ?? [])} {...bind('semesterId')} />}
+          {!exam && <Select label="Semester" required options={toOptions(semesters.data ?? [], 'label')} {...bind('semesterId')} />}
           <Input label="Start date" type="date" required {...bind('startDate')} />
           <Input label="End date" type="date" required {...bind('endDate')} />
         </div>
@@ -111,12 +111,13 @@ async function loadSummary(iid, exam) {
 
 // The full read: every enrollment and every marks record. Only when the admin asks, and when publishing.
 async function loadExam(iid, exam) {
-  const [examSubjects, enrollments, marks] = await Promise.all([
+  const [examSubjects, enrollments, marks, assignments] = await Promise.all([
     list(query(tcol(iid, 'examSubjects'), where('examId', '==', exam.id))),
     list(query(tcol(iid, 'enrollments'), where('semesterId', '==', exam.semesterId))),
     list(query(tcol(iid, 'studentMarks'), where('examId', '==', exam.id))),
+    list(query(tcol(iid, 'teachingAssignments'), where('semesterId', '==', exam.semesterId))),
   ]);
-  return { examSubjects, enrollments: enrollments.filter((e) => e.status !== 'WITHDRAWN'), marks };
+  return { examSubjects, enrollments: enrollments.filter((e) => e.status !== 'WITHDRAWN'), marks, assignments };
 }
 
 function ExamManager({ exam, onChange }) {
@@ -137,16 +138,18 @@ function ExamManager({ exam, onChange }) {
   const chosen = new Set(data.examSubjects.map((x) => x.subjectId));
   const addSubject = async (values) => {
     const s = data.S[values.subjectId];
+    const maxMarks = Number(values.maxMarks || s.maxMarks), passMarks = Number(values.passMarks || s.passMarks);
+    if (!(maxMarks > 0 && passMarks >= 0 && passMarks <= maxMarks)) throw new Error('Max marks must be more than 0, and pass marks from 0 up to the max marks.');
     await setDoc(tdoc(iid, 'examSubjects', `${exam.id}_${s.id}`), {
-      examId: exam.id, subjectId: s.id, subjectName: s.name, maxMarks: Number(values.maxMarks || s.maxMarks),
-      passMarks: Number(values.passMarks || s.passMarks), createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+      examId: exam.id, subjectId: s.id, subjectName: s.name, maxMarks, passMarks,
+      createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
       date: values.date || null, startTime: values.startTime || null, endTime: values.endTime || null, room: values.room.trim() || null,
     });
     setDetails(null);
     reload();
   };
 
-  const { gaps, wrongSection } = details ? checkExam(details) : { gaps: [], wrongSection: [] };
+  const { gaps, wrongSection, replaced } = details ? checkExam(details) : { gaps: [], wrongSection: [], replaced: [] };
   const resultCount = data.students;
   const expected = data.students * data.examSubjects.length;
 
@@ -202,6 +205,14 @@ function ExamManager({ exam, onChange }) {
         });
         return { en, papers, ...computeResult(papers) };
       });
+      // A student who left since the last publish must not keep the old result.
+      const keep = new Set(results.map((r) => r.en.studentId));
+      const stale = (await list(query(tcol(iid, 'results'), where('examId', '==', exam.id)))).filter((r) => !keep.has(r.studentId));
+      for (const part of chunk(stale, 450)) {
+        const batch = writeBatch(db);
+        part.forEach((r) => batch.delete(tdoc(iid, 'results', r.id)));
+        await batch.commit();
+      }
       // Draft results first, in chunks. Students cannot see them until the one write below.
       for (const part of chunk(results, 450)) {
         const batch = writeBatch(db);
@@ -213,7 +224,7 @@ function ExamManager({ exam, onChange }) {
         await batch.commit();
       }
       const batch = writeBatch(db);
-      audit(batch, { iid, uid }, 'RESULTS_PUBLISHED', 'exams', exam.id, { students: results.length });
+      audit(batch, { iid, uid }, 'RESULTS_PUBLISHED', 'exams', exam.id, { students: results.length, removed: stale.length || null });
       batch.update(tdoc(iid, 'exams', exam.id), { status: 'PUBLISHED', publishedAt: serverTimestamp(), updatedAt: serverTimestamp() });
       await batch.commit();
       onChange();
@@ -298,6 +309,20 @@ function ExamManager({ exam, onChange }) {
               </ul>
             </Alert>
           )}
+          {replaced.length > 0 && (
+            <Alert kind="info">
+              {replaced.length} marks were entered before the teacher of the class changed. They count when you publish, but
+              no teacher can change them. To correct one, remove it; the current teacher then enters it again.
+              <ul>
+                {replaced.map((w) => (
+                  <li key={w.id}>
+                    {w.student} — {w.paper}: {w.value}{' '}
+                    <Button small variant="danger" disabled={action.busy} onClick={() => confirm.ask({ title: 'Remove this marks record?', body: `${w.student}, ${w.paper}: ${w.value}. The current teacher of the class enters it again.`, label: 'Remove record' }, () => removeMark(w))}>Remove record</Button>
+                  </li>
+                ))}
+              </ul>
+            </Alert>
+          )}
           <p className="muted">Publishing writes {resultCount} result records, against the shared daily free quota. Avoid doing it on a heavy marks-entry day.</p>
           <Button variant="primary" onClick={() => confirm.ask({ title: 'Publish results?', body: `${resultCount} students will see their results straight away, and marks are locked until you unpublish.`, label: 'Publish', danger: false }, publish)}
             disabled={action.busy || gaps.length > 0 || wrongSection.length > 0 || !data.examSubjects.length || !resultCount || data.entered < expected}>
@@ -322,7 +347,7 @@ function ExamManager({ exam, onChange }) {
           </div>
         </Modal>
       )}
-      {adding && <AddPaper subjects={data.subjects.filter((s) => !chosen.has(s.id))} onSave={addSubject} onClose={() => setAdding(false)} />}
+      {adding && <AddPaper subjects={data.subjects.filter((s) => s.status !== 'INACTIVE' && !chosen.has(s.id))} onSave={addSubject} onClose={() => setAdding(false)} />}
     </div>
   );
 }
@@ -361,35 +386,35 @@ function AddPaper({ subjects, onSave, onClose }) {
 function MarksEntry() {
   const { iid, uid, profile } = useCtx();
   const [examId, setExamId] = useState('');
-  const [paperId, setPaperId] = useState('');
+  const [pickId, setPickId] = useState('');
   const base = useAsync(async () => {
     const [exams, assignments] = await Promise.all([
       list(query(tcol(iid, 'exams'), where('status', '==', 'DRAFT'))),
       list(query(tcol(iid, 'teachingAssignments'), where('facultyId', '==', profile.facultyId), where('active', '==', true))),
     ]);
-    return { exams, assignments };
+    return { exams, assignments: await namedClasses(iid, assignments) };
   }, [iid]);
   const papers = useAsync(
     () => (examId ? list(query(tcol(iid, 'examSubjects'), where('examId', '==', examId))) : Promise.resolve([])),
     [iid, examId],
   );
   if (base.loading) return <Loading />;
+  if (base.error) return <Alert kind="error">{base.error.message}</Alert>;
   const exam = base.data.exams.find((e) => e.id === examId);
-  // Only papers the teacher actually teaches in that exam's semester.
-  const mine = (papers.data ?? []).flatMap((p) => {
-    const a = base.data.assignments.find((x) => x.subjectId === p.subjectId && x.semesterId === exam?.semesterId);
-    return a ? [{ paper: p, a }] : [];
-  });
-  const picked = mine.find((m) => m.paper.id === paperId);
+  // One choice per class: a teacher may teach a paper's subject in several sections.
+  const mine = (papers.data ?? []).flatMap((p) => base.data.assignments
+    .filter((a) => a.subjectId === p.subjectId && a.semesterId === exam?.semesterId)
+    .map((a) => ({ id: `${p.id}|${a.id}`, paper: p, a })));
+  const picked = mine.find((m) => m.id === pickId);
   return (
     <>
-      <Alert kind="error">{base.error?.message || papers.error?.message}</Alert>
+      <Alert kind="error">{papers.error?.message}</Alert>
       <div className="row mb-3">
-        <Select label="Exam (open for marks)" value={examId} onChange={(v) => { setExamId(v); setPaperId(''); }} options={toOptions(base.data.exams)} />
-        <Select label="Paper" value={paperId} onChange={setPaperId} options={mine.map((m) => ({ value: m.paper.id, label: `${m.paper.subjectName} (max ${m.paper.maxMarks})` }))} />
+        <Select label="Exam (open for marks)" value={examId} onChange={(v) => { setExamId(v); setPickId(''); }} options={toOptions(base.data.exams)} />
+        <Select label="Paper" value={pickId} onChange={setPickId} options={mine.map((m) => ({ value: m.id, label: `${m.paper.subjectName} · ${m.a.sectionName ?? 'your class'} (max ${m.paper.maxMarks})` }))} />
       </div>
       {examId && !papers.loading && mine.length === 0 && <Alert kind="info">This exam has no paper for a class you teach.</Alert>}
-      {picked && <MarksSheet key={picked.paper.id} exam={exam} paper={picked.paper} a={picked.a} ctx={{ iid, uid }} />}
+      {picked && <MarksSheet key={picked.id} exam={exam} paper={picked.paper} a={picked.a} ctx={{ iid, uid }} />}
     </>
   );
 }
@@ -404,7 +429,7 @@ function MarksSheet({ exam, paper, a, ctx }) {
       roster: enrollments.filter((e) => e.status === 'ACTIVE').sort((x, y) => x.enrollmentNumber.localeCompare(y.enrollmentNumber)),
       saved: byId(marks.map((m) => ({ ...m, id: m.studentId }))),
     };
-  }, [paper.id]);
+  }, [paper.id, a.id]);
   const [edits, setEdits] = useState({});
   const { busy, error: err, done, run } = useAction();
 
@@ -435,7 +460,12 @@ function MarksSheet({ exam, paper, a, ctx }) {
         n++;
       }
       if (!n) throw new Error('Nothing changed.');
-      await batch.commit();
+      try {
+        await batch.commit();
+      } catch (e) {
+        if (e.code !== 'permission-denied') throw e;
+        throw new Error('Not saved. The results may be published, or the teacher before you entered some of these marks: an admin can remove those under Exams.');
+      }
       setEdits({});
       reload();
     }, 'Marks saved.');

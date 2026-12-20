@@ -2,14 +2,14 @@ import { useState } from 'react';
 import { query, where } from 'firebase/firestore';
 import { useCtx } from '../../app/AuthProvider';
 import { ROLES, isAdminRole, tcol } from '../../lib/tenant';
-import { list } from '../../lib/data';
+import { list, namedClasses } from '../../lib/data';
 import FilePanel from '../../components/FilePanel';
-import { Alert, Loading, PageHeader, Select, useAsync } from '../../components/ui';
+import { Alert, Loading, PageHeader, Select, toOptions, useAsync } from '../../components/ui';
 
 export default function Materials() {
   const { iid, role, uid, profile } = useCtx();
   const [assignmentId, setAssignmentId] = useState('');
-  const { data, loading, error } = useAsync(async () => {
+  const classesOfRole = async () => {
     if (isAdminRole(role)) return list(tcol(iid, 'teachingAssignments'));
     if (role === ROLES.FACULTY) {
       return list(query(tcol(iid, 'teachingAssignments'), where('facultyId', '==', profile.facultyId), where('active', '==', true)));
@@ -19,7 +19,8 @@ export default function Materials() {
     const groups = await Promise.all(enrollments.map((e) =>
       list(query(tcol(iid, 'teachingAssignments'), where('semesterId', '==', e.semesterId), where('sectionId', '==', e.sectionId)))));
     return groups.flat();
-  }, [iid]);
+  };
+  const { data, loading, error } = useAsync(async () => namedClasses(iid, await classesOfRole()), [iid]);
 
   if (loading) return <Loading />;
   if (error) return <Alert kind="error">{error.message}</Alert>;
@@ -30,7 +31,7 @@ export default function Materials() {
       <PageHeader title="Class materials" />
       <div className="row mb-3">
         <Select label="Class" value={assignmentId} onChange={setAssignmentId}
-          options={data.map((x) => ({ value: x.id, label: `${x.subjectName} — ${x.facultyName}${x.active ? '' : ' (ended)'}` }))} />
+          options={toOptions(data.map((x) => ({ id: x.id, name: `${[x.subjectName, x.sectionName].filter(Boolean).join(' · ')} — ${x.facultyName}${x.active ? '' : ' (ended)'}` })))} />
       </div>
       {data.length === 0 && <Alert kind="info">No classes found.</Alert>}
       {a && (

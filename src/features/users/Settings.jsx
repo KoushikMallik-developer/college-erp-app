@@ -44,7 +44,7 @@ function Backup() {
   return (
     <div className="card">
       <h2>Backup</h2>
-      <p className="muted mt-0">Download your college data as CSV files. There are no automatic backups, so do this once a month and keep the files somewhere safe. Each file reads every record of that kind, so avoid doing it many times a day.</p>
+      <p className="muted mt-0">Download your college data as CSV files. There are no automatic backups, so do this once a month and keep the files somewhere safe. Each file reads every record of that kind, so avoid doing it many times a day. Uploaded files and sign-in accounts are not in these files.</p>
       <Alert kind="error">{error}</Alert>
       <Alert kind="ok">{done}</Alert>
       <div className="row">

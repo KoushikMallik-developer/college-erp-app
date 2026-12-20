@@ -1,24 +1,60 @@
-import { collection, getDoc, getDocs, limit, query, serverTimestamp, where, writeBatch } from 'firebase/firestore';
+import { collection, getCountFromServer, getDoc, getDocs, limit, query, runTransaction, serverTimestamp, where, writeBatch } from 'firebase/firestore';
 import { createUserWithEmailAndPassword, sendPasswordResetEmail, signOut } from 'firebase/auth';
 import { auth, db, secondaryAuth } from './firebase';
-import { isOpen, slotLocks } from './calc';
+import { isOpen, sectionLabels, semesterLabels, slotLocks } from './calc';
 import { tcol, tdoc } from './tenant';
 
 export const list = async (q) => (await getDocs(q)).docs.map((d) => ({ id: d.id, ...d.data() }));
 export const byId = (docs) => Object.fromEntries(docs.map((d) => [d.id, d]));
 // The filter for dropdowns that create something new (see isOpen). Existing records keep showing their names.
+// It also carries the lists it read (departments, courses, semesters), so a screen does not read them again.
 export async function openFilter(iid) {
   const names = ['departments', 'courses', 'semesters'];
-  const refs = Object.fromEntries(await Promise.all(names.map(async (name) => [name, byId(await list(tcol(iid, name)))])));
-  return (d) => isOpen(d, refs);
+  const rows = Object.fromEntries(await Promise.all(names.map(async (name) => [name, await list(tcol(iid, name))])));
+  const refs = Object.fromEntries(names.map((name) => [name, byId(rows[name])]));
+  return Object.assign((d) => isOpen(d, refs), rows);
 }
-// The same filter for a few classes: reads only what they point at, not every semester the college ever had.
-export async function openClasses(iid, classes) {
+// An inactive semester drops off teachers' screens, so one with a running class cannot become inactive.
+// A course or department hides all its semesters' classes, so the same holds for them.
+export const taughtSemesters = async (iid) => new Set((await list(query(tcol(iid, 'teachingAssignments'), where('active', '==', true)))).map((a) => a.semesterId));
+export const stillTaught = (name) => new Error(`${name} has a running class, so it cannot be made inactive. End its assignments under Teaching assignments first.`);
+const semestersOf = async (iid, collectionName, id) => (collectionName === 'semesters' ? [{ id }]
+  : list(query(tcol(iid, 'semesters'), where(collectionName === 'courses' ? 'courseId' : 'departmentId', '==', id))));
+export const enrolledCount = async (iid, semesterId) =>
+  (await getCountFromServer(query(tcol(iid, 'enrollments'), where('semesterId', '==', semesterId), where('status', '==', 'ACTIVE')))).data().count;
+// What to tell an admin before students' semesters are made inactive; '' when nobody is enrolled there.
+export async function enrolledNote(iid, collectionName, id) {
+  const counts = await Promise.all((await semestersOf(iid, collectionName, id)).map((s) => enrolledCount(iid, s.id)));
+  const total = counts.reduce((sum, n) => sum + n, 0);
+  return total ? `Students still enrolled there: ${total}. Their classes are not offered for new records until it is active again.` : '';
+}
+export async function assertNotTaught(iid, collectionName, id, name) {
+  const semesters = await semestersOf(iid, collectionName, id);
+  const taught = await taughtSemesters(iid);
+  if (semesters.some((s) => taught.has(s.id))) throw stillTaught(name);
+}
+// The same section name exists in every semester, so each class also says which semester its section is in.
+// openOnly drops classes under anything inactive. Reads only what the classes point at: students open these screens too.
+export async function namedClasses(iid, classes, openOnly) {
   const load = async (name, ids) => byId(await Promise.all([...new Set(ids.filter(Boolean))].map(async (id) => ({ id, ...(await getDoc(tdoc(iid, name, id))).data() }))));
-  const semesters = await load('semesters', classes.map((c) => c.semesterId));
+  const sections = await load('sections', classes.map((c) => c.sectionId));
+  const semesters = await load('semesters', [...classes, ...Object.values(sections)].map((x) => x.semesterId));
   const courses = await load('courses', Object.values(semesters).map((s) => s.courseId));
   const departments = await load('departments', [...Object.values(semesters).map((s) => s.departmentId), ...Object.values(courses).map((c) => c.departmentId)]);
-  return classes.filter((c) => isOpen(c, { departments, courses, semesters }));
+  const labels = byId(sectionLabels(Object.values(sections), semesterLabels(Object.values(semesters), departments, courses)));
+  return classes.filter((c) => !openOnly || isOpen(c, { departments, courses, semesters }))
+    .map((c) => ({ ...c, sectionName: labels[c.sectionId]?.label || undefined }));
+}
+// Call before reading what already exists. The returned function then writes only if nobody else has saved through the
+// same counter since, so two admins cannot add the same records.
+export async function onlyOnce(ref, field) {
+  const count = async (get) => (await get(ref)).data()?.[field] ?? 0;
+  const before = await count(getDoc);
+  return (write) => runTransaction(db, async (tx) => {
+    if ((await count((r) => tx.get(r))) !== before) throw new Error('Someone else just saved changes here. Try again.');
+    write(tx);
+    tx.update(ref, { [field]: before + 1 });
+  });
 }
 // shortcut: checked in the app, not the rules, so two admins saving the same code in the same second both succeed. Codes are kept in capitals.
 export const employeeCode = (raw) => raw.trim().toUpperCase();

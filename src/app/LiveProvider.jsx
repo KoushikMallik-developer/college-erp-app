@@ -1,10 +1,9 @@
 import { useEffect, useState } from 'react';
 import { onSnapshot } from 'firebase/firestore';
 import { db } from '../lib/firebase';
-import { tdoc } from '../lib/tenant';
+import { ROLES, isWardRole, tdoc } from '../lib/tenant';
 import { setLiveTarget } from '../lib/firestore-live';
 import { LiveCtx } from '../lib/liveContext';
-import { ROLES } from '../lib/tenant';
 import { useCtx } from './AuthProvider';
 
 // One listener on one tiny document: 1 read per change per signed-in user. The first snapshot only sets the baseline.
@@ -14,6 +13,8 @@ export default function LiveProvider({ children }) {
   useEffect(() => {
     if (!iid || role === ROLES.PLATFORM_ADMIN) return undefined;
     setLiveTarget({ db, iid, uid });
+    // Students and parents still signal their own saves, but do not reload: there are thousands of them and one free read quota.
+    if (isWardRole(role)) return () => setLiveTarget(null);
     let seen = false, pending = false, last = 0, wait = 0;
     // Refresh at most every 2 minutes, and only while the tab is open in front: busy colleges would burn the free read quota.
     const schedule = () => {

@@ -18,5 +18,10 @@ export default defineConfig(({ mode }) => ({
   resolve: { alias: [{ find: /^firebase\/firestore$/, replacement: fileURLToPath(new URL('./src/lib/firestore-live.js', import.meta.url)) }] },
   plugins: [react(), tailwindcss(), shareTags(loadEnv(mode, process.cwd(), 'VITE_').VITE_SITE_URL?.replace(/\/$/, ''))],
   // Rules tests need the Firestore emulator and run through `npm run test:rules`.
-  test: { environment: 'node', include: ['tests/**/*.test.js'], exclude: ['tests/rules/**', 'node_modules/**'] },
+  test: {
+    environment: 'node', include: ['tests/**/*.test.js'], exclude: ['tests/rules/**', 'node_modules/**'],
+    testTimeout: 20000, // the longer screen flows are slow under coverage
+    // `npm test` fails when the whole of src/ drops under 95% on any measure.
+    coverage: { provider: 'v8', include: ['src/**/*.{js,jsx}'], reporter: ['text', 'html'], thresholds: { lines: 95, statements: 95, functions: 95, branches: 95 } },
+  },
 }));

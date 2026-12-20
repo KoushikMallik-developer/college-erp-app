@@ -12,7 +12,8 @@ import { Alert, Button, Loading, Modal, Select, useAction, useAsync } from '../.
 export default function Promote({ onClose }) {
   const { iid, uid } = useCtx();
   const refs = useAsync(async () => {
-    const [open, sections, semesters, courses] = await Promise.all([openFilter(iid), list(tcol(iid, 'sections')), list(tcol(iid, 'semesters')), list(tcol(iid, 'courses'))]);
+    const [open, sections] = await Promise.all([openFilter(iid), list(tcol(iid, 'sections'))]);
+    const { semesters, courses } = open;
     const sem = Object.fromEntries(semesters.map((s) => [s.id, s]));
     const course = Object.fromEntries(courses.map((c) => [c.id, c.name]));
     return { sections: sections.map((s) => ({ ...s, open: open(s), label: `${sem[s.semesterId]?.name ?? '?'} · ${s.name} · ${course[s.courseId] ?? '?'}` })) };

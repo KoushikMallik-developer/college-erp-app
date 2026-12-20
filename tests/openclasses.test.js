@@ -14,9 +14,9 @@ vi.mock('firebase/auth', () => ({}));
 vi.mock('../src/lib/firebase', () => ({ db: {}, auth: {} }));
 vi.mock('../src/lib/tenant', () => ({ tdoc: (_, name, id) => `${name}/${id}` }));
 
-const { openClasses } = await import('../src/lib/data');
+const { namedClasses } = await import('../src/lib/data');
 
 it('hides classes under an inactive course or department, whatever year an older record names', async () => {
   const classes = ['now', 'offCourse', 'offDepartment', 'oldYear'].map((id) => ({ id, semesterId: id, active: true }));
-  expect((await openClasses('i', classes, '2026-12-14')).map((c) => c.id)).toEqual(['now', 'oldYear']);
+  expect((await namedClasses('i', classes, true)).map((c) => c.id)).toEqual(['now', 'oldYear']);
 });

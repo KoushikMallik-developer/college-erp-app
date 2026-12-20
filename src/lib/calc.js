@@ -49,6 +49,41 @@ export function isOpen(d, refs) {
     .every(([key, name]) => { const parent = refs[name]?.[d[key]]; return !parent || isOpen(parent, refs); });
 }
 
+// What it takes for a course's semesters to match its duration: one per department and number. Only a proposal; an admin
+// reviews it before anything is written. Extra semesters are retired (renamed, inactive), never removed, and come back
+// if the duration grows again.
+export function semesterPlan(course, departments, semesters) {
+  const plan = [];
+  for (const d of departments.filter((x) => course.status !== 'INACTIVE' && x.courseId === course.id && x.status !== 'INACTIVE')) {
+    // A semester from before departments serves every department of its course.
+    const mine = semesters.filter((s) => s.departmentId === d.id || (!s.departmentId && s.courseId === course.id));
+    for (let number = 1; number <= (course.duration || 0); number++) {
+      const at = mine.filter((s) => s.number === number);
+      if (at.some((s) => s.status !== 'INACTIVE')) continue;
+      const old = at.find((s) => s.name.endsWith('_old'));
+      // A semester from before departments is found once for each of them; bring it back once.
+      if (old && !plan.some((p) => p.id === old.id)) plan.push({ kind: 'restore', id: old.id, departmentId: d.id, number, name: old.name.replace(/(_old)+$/, ''), status: 'ACTIVE' });
+      else if (!at.length) plan.push({ kind: 'create', departmentId: d.id, number, name: `${d.code || d.name} Semester ${number}`, status: 'ACTIVE' });
+    }
+  }
+  for (const s of semesters.filter((x) => x.courseId === course.id && x.number > course.duration && x.status !== 'INACTIVE')) {
+    plan.push({ kind: 'retire', id: s.id, departmentId: s.departmentId, number: s.number, name: `${s.name}_old`, status: 'INACTIVE' });
+  }
+  return plan;
+}
+
+// "Computer Science, CSE", one department per line.
+export function parseDepartments(text) {
+  const out = String(text ?? '').split('\n').map((l) => l.trim()).filter(Boolean).map((line) => {
+    const at = line.lastIndexOf(',');
+    const [name, code] = [line.slice(0, at).trim(), line.slice(at + 1).trim()];
+    if (at < 0 || !name || !code) throw new Error(`Write each department as Name, CODE. Check "${line}".`);
+    return { name, code };
+  });
+  if (new Set(out.map((d) => d.code.toLowerCase())).size < out.length) throw new Error('Two departments have the same code.');
+  return out;
+}
+
 // A student's academic year is the years they study, such as 2025-2029. Returns it tidied ("2025 - 2029" -> "2025-2029"), or '' when it is not one.
 // Students move within their own course and department; an older section with no department matches on course alone.
 export const sameClassGroup = (a, b) => a.courseId === b.courseId && (!a.departmentId || !b.departmentId || a.departmentId === b.departmentId);
@@ -76,6 +111,62 @@ export function pickMark(picks, id, status, saved) {
 
 // One subject entered twice. A theory paper and its lab can share a name, so the code must match as well.
 export const sameSubject = (a, b) => !!a && !!b && ['name', 'code'].every((k) => String(a[k] ?? '').trim().toLowerCase() === String(b[k] ?? '').trim().toLowerCase());
+
+// A semester name used by several departments gets the course and department codes after it.
+export function semesterLabels(semesters, departments, courses) {
+  const count = {};
+  for (const s of semesters) count[s.name] = (count[s.name] ?? 0) + 1;
+  return semesters.map((s) => {
+    const codes = [courses[s.courseId]?.code, departments[s.departmentId]?.code].filter(Boolean).join(' ');
+    return { ...s, label: count[s.name] > 1 && codes ? `${s.name} (${codes})` : s.name };
+  });
+}
+
+// The same section name exists in every semester, so a list of sections says which semester each one is in.
+export function sectionLabels(sections, labelledSemesters) {
+  const of = Object.fromEntries(labelledSemesters.map((s) => [s.id, s.label]));
+  return sections.map((s) => ({ ...s, label: [s.name, of[s.semesterId]].filter(Boolean).join(' · ') }));
+}
+
+// Why a semester cannot be active with its number: past the course's duration, or the department already has that one.
+export function semesterNumberClash(semester, course, others) {
+  if (course?.duration && semester.number > course.duration) return `${course.name} has only ${course.duration} semesters.`;
+  // Proposed semesters have no id yet, so one without an id is always another record.
+  const taken = others.find((o) => (o.id === undefined || o.id !== semester.id) && o.status !== 'INACTIVE' && o.departmentId === semester.departmentId && o.number === semester.number);
+  return taken ? `${taken.name} is already semester ${semester.number} of this department.` : '';
+}
+
+// One subject from a CSV row. The course and department are given by their codes; a bad or repeated row throws.
+export function subjectFromRow(row, courses, departments, subjects) {
+  const same = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
+  const course = courses.find((c) => c.status !== 'INACTIVE' && c.code && same(c.code, row.courseCode));
+  if (!course) throw new Error(`No active course has the code "${row.courseCode}".`);
+  const department = departments.find((d) => d.status !== 'INACTIVE' && d.courseId === course.id && same(d.code, row.departmentCode));
+  if (!department) throw new Error(`${course.name} has no active department with the code "${row.departmentCode}".`);
+  const [semesterNumber, maxMarks, passMarks] = [row.semester, row.maxMarks, row.passMarks].map((v) => (String(v ?? '').trim() ? Number(v) : NaN));
+  const last = course.duration || Infinity;
+  if (!row.name || !row.code) throw new Error('Needs a name and a code.');
+  if (!Number.isInteger(semesterNumber) || semesterNumber < 1 || semesterNumber > last) throw new Error(`The semester must be a number from 1${course.duration ? ` to ${course.duration}` : ''}.`);
+  if (!(maxMarks >= 1) || !(passMarks >= 0 && passMarks <= maxMarks)) throw new Error('Maximum marks must be 1 or more, and pass marks from 0 up to the maximum.');
+  const data = { name: row.name, code: row.code, courseId: course.id, departmentId: department.id, semesterNumber, maxMarks, passMarks, status: 'ACTIVE' };
+  if (subjects.some((s) => (s.departmentId === department.id || (!s.departmentId && s.courseId === course.id)) && s.semesterNumber === semesterNumber && sameSubject(s, data))) throw new Error('This subject already exists.');
+  return data;
+}
+
+// The next free names: Section A, Section B, ... skipping letters a semester already has.
+export function nextSectionNames(existing, count) {
+  const taken = new Set(existing.map((n) => String(n).trim().toLowerCase().replace(/^section\s+/, '')));
+  const free = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].filter((l) => !taken.has(l.toLowerCase())).map((l) => `Section ${l}`);
+  if (!Number.isInteger(count) || count < 1 || count > free.length) throw new Error(`Choose from 1 to ${free.length} sections.`);
+  return free.slice(0, count);
+}
+
+// Why a teacher cannot be given this subject in a section, from that section's assignments as they are now.
+export function assignmentClash(rows, subjects, subjectId, replaceId) {
+  if (replaceId && !rows.some((x) => x.id === replaceId && x.active)) return { ended: true };
+  const taken = rows.find((x) => x.id !== replaceId && x.active && (x.subjectId === subjectId || sameSubject(subjects[x.subjectId], subjects[subjectId])));
+  return taken ? { taken } : null;
+}
 
 export function academicYear(raw) {
   const m = String(raw ?? '').trim().match(/^(\d{4})\s*-\s*(\d{4})$/);
@@ -186,7 +277,11 @@ export function validTimeZone(timeZone) {
 
 // Every enrolled student needs a marks record (or an absent mark) for every paper before results publish.
 // Marks ids are {paperId}_{studentId}; a record under another section than the student's enrollment is flagged.
-export function checkExam({ enrollments, examSubjects, marks }) {
+// `replaced`: entered under an ended assignment that another one has taken over, so no teacher can change them.
+export function checkExam({ enrollments, examSubjects, marks, assignments = [] }) {
+  const ended = new Set(assignments.filter((a) => !a.active).map((a) => a.id));
+  const running = new Set(assignments.filter((a) => a.active).map((a) => `${a.sectionId}_${a.subjectId}`));
+  const replaced = [];
   const marksById = Object.fromEntries(marks.map((m) => [m.id, m]));
   const gaps = [];
   const wrongSection = [];
@@ -196,9 +291,10 @@ export function checkExam({ enrollments, examSubjects, marks }) {
       const who = `${en.enrollmentNumber} ${en.studentName}`;
       if (!m) gaps.push({ id: `${en.studentId}${es.id}`, student: who, paper: es.subjectName });
       else if (m.sectionId !== en.sectionId) wrongSection.push({ id: m.id, student: who, paper: es.subjectName });
+      else if (ended.has(m.assignmentId) && running.has(`${m.sectionId}_${es.subjectId}`)) replaced.push({ id: m.id, student: who, paper: es.subjectName, value: m.absent ? 'Absent' : m.marks });
     }
   }
-  return { marksById, gaps, wrongSection };
+  return { marksById, gaps, wrongSection, replaced };
 }
 
 // Calendar date (YYYY-MM-DD) in the college's time zone.

@@ -4,7 +4,7 @@ import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { ROLES, isAdminRole, tcol, tdoc } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
-import { currentEnrollment, currentSlots, generateTimetable, periodTimes, roomKey, slotLocks } from '../../lib/calc';
+import { currentEnrollment, currentSlots, generateTimetable, periodTimes, roomKey, sectionLabels, semesterLabels, slotLocks } from '../../lib/calc';
 import { byId, chunk, list, openFilter, removeSlots, sectionClasses } from '../../lib/data';
 import { Alert, Button, Input, Loading, Modal, PageHeader, Select, Table, toOptions, useAction, useAsync, useForm, checkCls } from '../../components/ui';
 
@@ -85,7 +85,7 @@ function AdminTimetable() {
   const [generating, setGenerating] = useState(false);
   const sections = useAsync(async () => {
     const [open, rows] = await Promise.all([openFilter(iid), list(tcol(iid, 'sections'))]);
-    return rows.map((s) => ({ ...s, open: open(s) }));
+    return sectionLabels(rows, semesterLabels(open.semesters, byId(open.departments), byId(open.courses))).map((s) => ({ ...s, open: open(s) }));
   }, [iid]);
   const slots = useAsync(async () => {
     if (!sectionId) return [];
@@ -97,13 +97,13 @@ function AdminTimetable() {
   return (
     <>
       <div className="row mb-3">
-        <Select label="Section" value={sectionId} onChange={setSectionId} options={toOptions(sections.data.filter((s) => showOld || s.open || s.id === sectionId))} />
+        <Select label="Section" value={sectionId} onChange={setSectionId} options={toOptions(sections.data.filter((s) => showOld || s.open || s.id === sectionId), 'label')} />
         {sections.data.some((s) => !s.open) && <label className={checkCls}><input type="checkbox" checked={showOld} onChange={(e) => setShowOld(e.target.checked)} /> Show old sections</label>}
         {sectionId && <Button variant="primary" onClick={() => setGenerating(true)}>Generate automatically</Button>}
       </div>
       <Alert kind="error">{slots.error?.message}</Alert>
       {!sectionId && <p className="muted">Choose a section to see and edit its timetable.</p>}
-      {sectionId && !slots.loading && (
+      {sectionId && !slots.loading && slots.data && (
         <Grid slots={slots.data} onPick={(s) => setEditing({ ...s, sectionId, times: timesOf(slots.data) })} />
       )}
       {generating && (

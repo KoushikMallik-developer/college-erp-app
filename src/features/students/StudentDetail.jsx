@@ -5,7 +5,7 @@ import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { tcol, tdoc } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
-import { academicYear } from '../../lib/calc';
+import { academicYear, semesterLabels } from '../../lib/calc';
 import { byId, createLogin, list, openFilter, sendSetPasswordEmail } from '../../lib/data';
 import { useRemovePerson } from '../../lib/remove';
 import FilePanel from '../../components/FilePanel';
@@ -235,13 +235,12 @@ export function EditStudent({ s, onClose }) {
 function Enrollments({ s }) {
   const { iid } = useCtx();
   const { data, loading, error, reload } = useAsync(async () => {
-    const [open, enrollments, semesters, sections] = await Promise.all([
+    const [open, enrollments, sections] = await Promise.all([
       openFilter(iid),
       list(query(tcol(iid, 'enrollments'), where('studentId', '==', s.id))),
-      list(tcol(iid, 'semesters')),
       list(tcol(iid, 'sections')),
     ]);
-    return { open, enrollments, semesters, sections, SE: byId(sections) };
+    return { open, enrollments, semesters: semesterLabels(open.semesters, byId(open.departments), byId(open.courses)), sections, SE: byId(sections) };
   }, [iid, s.id]);
   const [enrolling, setEnrolling] = useState(false);
   const { busy, error: err, run } = useAction();
@@ -263,7 +262,7 @@ function Enrollments({ s }) {
         rows={data.enrollments}
         empty="Not enrolled in any semester yet."
         columns={[
-          { key: 'semesterId', label: 'Semester', render: (e) => data.semesters.find((x) => x.id === e.semesterId)?.name ?? e.semesterId },
+          { key: 'semesterId', label: 'Semester', render: (e) => data.semesters.find((x) => x.id === e.semesterId)?.label ?? e.semesterId },
           { key: 'sectionId', label: 'Section', render: (e) => data.SE[e.sectionId]?.name ?? '—' },
           { key: 'status', label: 'Status', render: (e) => <Badge kind={e.status === 'ACTIVE' ? 'ok' : e.status === 'WITHDRAWN' ? 'bad' : ''}>{e.status}</Badge> },
         ]}
@@ -305,7 +304,7 @@ function EnrollModal({ s, data, onClose }) {
       <form onSubmit={submit}>
         <Alert kind="error">{error}</Alert>
         <div className="form-grid">
-          <Select label="Semester" required options={toOptions(data.semesters.filter(data.open))} value={values.semesterId}
+          <Select label="Semester" required options={toOptions(data.semesters.filter(data.open), 'label')} value={values.semesterId}
             onChange={(v) => set((st) => ({ ...st, semesterId: v, sectionId: '' }))} />
           <Select label="Section" required options={toOptions(data.sections.filter((x) => x.semesterId === values.semesterId && data.open(x)))} {...bind('sectionId')} />
         </div>

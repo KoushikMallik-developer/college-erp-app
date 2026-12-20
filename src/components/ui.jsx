@@ -61,9 +61,9 @@ export function Select({ label, hint, value, onChange, options, placeholder = 'S
   );
 }
 
-export function Textarea({ label, value, onChange, ...rest }) {
+export function Textarea({ label, hint, value, onChange, ...rest }) {
   return (
-    <Field label={label}>
+    <Field label={label} hint={hint}>
       <textarea value={value ?? ''} onChange={(e) => onChange(e.target.value)} {...rest} />
     </Field>
   );
@@ -301,14 +301,14 @@ export function Table({ columns, rows = [], empty = 'Nothing here yet.', actions
                   ) : c.label}
                 </th>
               ))}
-              {actions && <th scope="col"><span className="sr-only">Actions</span></th>}
+              {actions && <th scope="col" className="actions"><span className="sr-only">Actions</span></th>}
             </tr>
           </thead>
           <tbody>
             {visible.map((r) => (
               <tr key={r.id ?? JSON.stringify(r)}>
                 {columns.map((c) => <td key={c.key} data-label={c.label}>{blank(c.render ? c.render(r) : r[c.key])}</td>)}
-                {actions && <td className="text-right whitespace-nowrap phone:mt-1 phone:flex phone:flex-wrap phone:justify-start phone:gap-2 phone:border-t phone:border-line phone:pt-3 phone:whitespace-normal">{actions(r)}</td>}
+                {actions && <td className="actions text-right whitespace-nowrap phone:mt-1 phone:flex phone:flex-wrap phone:justify-start phone:gap-2 phone:border-t phone:border-line phone:pt-3 phone:whitespace-normal">{actions(r)}</td>}
               </tr>
             ))}
             {!visible.length && <tr><td colSpan={columns.length + (actions ? 1 : 0)} className="muted">Nothing matches “{text}”.</td></tr>}
@@ -401,7 +401,7 @@ export function useForm(initial) {
   return { values, bind, set: setValues };
 }
 
-export const toOptions = (docs, label = 'name') => docs.map((d) => ({ value: d.id, label: d[label] ?? d.id }));
+export const toOptions = (docs, label = 'name') => docs.map((d) => ({ value: d.id, label: String(d[label] ?? d.id) })).sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
 
 export function downloadCsv(name, text) {
   const url = URL.createObjectURL(new Blob([text], { type: 'text/csv' }));

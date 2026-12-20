@@ -100,7 +100,7 @@ export function DeleteCollege({ c, onClose }) {
           <p>A file of its sign-in accounts was downloaded. Delete those accounts in Firebase console, Authentication, before using any of the emails again.</p>
         ) : (
           <>
-            <p className="muted mt-0">Every record of this college is removed: students, faculty, attendance, marks, fees, files and logins. This cannot be undone, the code {c.id} can never be used again, and there is no backup unless the college downloaded one. Its users are locked out as soon as you start.</p>
+            <p className="muted mt-0">Every record of this college is removed: students, faculty, attendance, marks, fees, files and logins. This cannot be undone, the code {c.id} can never be used again, and there is no backup unless the college downloaded one (a backup never holds uploaded files). Its users are locked out as soon as you start.</p>
             <Input label={`Type the college code (${c.id}) to confirm`} required {...bind('code')} />
             {busy && step && <p className="muted" role="status">Deleting {step}… Keep this window open.</p>}
           </>

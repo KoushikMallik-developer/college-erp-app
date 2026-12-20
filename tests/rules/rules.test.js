@@ -557,9 +557,23 @@ describe('admin clean-up, locks after publish, and the rest of the rules', () =>
     await assertFails(deleteDoc(ref(as('ca1'))));
   });
 
+  it('a paper needs sensible marks, and an old paper without them can still be renamed', async () => {
+    const put = (marks) => setDoc(doc(as('ca1'), ...P('c1', 'examSubjects', 'es7')), { examId: 'e1', subjectId: 'sub9', ...marks });
+    await assertFails(put({ maxMarks: 0, passMarks: 0 }));
+    await assertFails(put({ maxMarks: 50, passMarks: 60 }));
+    await assertFails(put({ maxMarks: 50, passMarks: -1 }));
+    await assertFails(put({ maxMarks: 50 }));
+    await assertSucceeds(updateDoc(doc(as('ca1'), ...P('c1', 'examSubjects', 'es1')), { subjectName: 'Maths II' }));
+    await assertFails(updateDoc(doc(as('ca1'), ...P('c1', 'examSubjects', 'es1')), { maxMarks: -5 }));
+  });
+  it('an admin can remove a result only while the exam is a draft', async () => {
+    await assertFails(deleteDoc(doc(as('ca1'), ...P('c1', 'results', 'e2_s1'))));
+    await assertFails(deleteDoc(doc(as('fac1'), ...P('c1', 'results', 'e1_s1'))));
+    await assertSucceeds(deleteDoc(doc(as('ca1'), ...P('c1', 'results', 'e1_s1'))));
+  });
   it('papers can change only while the exam is a draft', async () => {
-    await assertSucceeds(setDoc(doc(as('ca1'), ...P('c1', 'examSubjects', 'es9')), { examId: 'e1', subjectId: 'sub9', maxMarks: 50 }));
-    await assertFails(setDoc(doc(as('ca1'), ...P('c1', 'examSubjects', 'es8')), { examId: 'e2', subjectId: 'sub9', maxMarks: 50 }));
+    await assertSucceeds(setDoc(doc(as('ca1'), ...P('c1', 'examSubjects', 'es9')), { examId: 'e1', subjectId: 'sub9', maxMarks: 50, passMarks: 20 }));
+    await assertFails(setDoc(doc(as('ca1'), ...P('c1', 'examSubjects', 'es8')), { examId: 'e2', subjectId: 'sub9', maxMarks: 50, passMarks: 20 }));
     await assertFails(updateDoc(doc(as('ca1'), ...P('c1', 'examSubjects', 'es2')), { maxMarks: 10 }));
     await assertSucceeds(deleteDoc(doc(as('ca1'), ...P('c1', 'examSubjects', 'es1'))));
     await assertFails(deleteDoc(doc(as('ca1'), ...P('c1', 'examSubjects', 'es2'))));

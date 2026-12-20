@@ -195,3 +195,30 @@ it('a number below the lowest allowed is refused even when the browser lets it t
   });
   expect(state.updated).not.toHaveBeenCalled();
 });
+
+it('writes nothing when a record may not become inactive', async () => {
+  state.linked = [];
+  state.updated.mockClear();
+  const guarded = { ...config, fields: [...config.fields, { name: 'status', label: 'Status', options: [], default: 'ACTIVE' }], toggle: true, beforeInactive: async () => { throw new Error('has a running class'); } };
+  const text = await withPage(guarded, async (el) => {
+    await click(el, 'Deactivate');
+    await click(document.querySelector('[role=dialog]'), 'Deactivate');
+    return el.textContent;
+  });
+  expect(text).toContain('has a running class');
+  expect(state.updated).not.toHaveBeenCalled();
+});
+
+it('refuses to move a record that something points at', async () => {
+  state.linked = ['enrollments'];
+  state.updated.mockClear();
+  const rows = [{ name: 'Science', groupId: 'g1' }];
+  const locked = { ...config, fill: (r) => ({ ...r, groupId: rows[0].groupId }), fields: [...config.fields, { ...group, default: 'g1' }], lockedWhenUsed: { fields: ['groupId'], by: ['enrollments'], key: 'sectionId' } };
+  await withPage(locked, async (el) => {
+    await click(el, 'Edit');
+    await setValue(document.querySelector('[role=dialog] select'), HTMLSelectElement.prototype, 'g2', 'change');
+    await submitForm();
+    expect(document.body.textContent).toContain('cannot be moved');
+  });
+  expect(state.updated).not.toHaveBeenCalled();
+});

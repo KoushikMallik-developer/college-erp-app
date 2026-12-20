@@ -1,13 +1,14 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { deleteField, doc, limit, orderBy, query, serverTimestamp, where, writeBatch } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { tcol, tdoc } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
-import { underParent } from '../../lib/calc';
+import { parseDepartments, underParent } from '../../lib/calc';
 import { byId, list, openFilter } from '../../lib/data';
 import { DATASETS } from '../../lib/backup';
-import { Alert, Badge, Button, Input, Loading, Modal, Select, SearchBox, Switch, Table, hasText, useAction, useAsync, useForm, useConfirm } from '../../components/ui';
+import { Alert, Badge, Button, Input, Loading, Modal, Select, SearchBox, Switch, Table, hasText, useAction, useAsync, useForm, useConfirm, Textarea } from '../../components/ui';
+import SemesterReview from './SemesterReview';
 
 // config: { collection, singular, fields: [{ name, label, type?, ref?, options?, required?, hint? }], columns: [name...],
 //   usedBy: [[collection, field]] - a record that any of these point at cannot be deleted,
@@ -16,10 +17,34 @@ import { Alert, Badge, Button, Input, Loading, Modal, Select, SearchBox, Switch,
 //   unique?: [field] - another record cannot hold the same value (capitals ignored); scope?: field - only among records sharing that field's value,
 //   drop?: [field] - old fields removed from the record when it is saved,
 //   field.within - a ref field whose choices are limited to the records pointing at the value chosen in this other field,
-//   check?: (data, lookups) - returns a message when the values do not make sense together; field.min is the lowest number }
+//   check?: (data, lookups, record, rows) - returns a message when the values do not make sense together; field.min and max bound a number,
+//   lockedWhenUsed?: { fields, by: [collection], key?, message? } - fields that cannot change once one of those collections points at the record (through key, else semesterId),
+//   labels?: (lookups) - replaces some lookups with copies that carry a clearer label,
+//   importForm?: component - an "Import CSV" button,
+//   createForm?: component - replaces the form for adding; fill?: (row, lookups) - values a row takes from another record,
+//   beforeInactive?: (iid, id, name) - throws when the record may not become inactive,
+//   inactiveNote?: (iid, id) - what the admin must be told before it becomes inactive, or '',
+//   toggle?: true - a row button to activate or deactivate, review?: (id, data) - the course whose semesters to propose after a save,
+//   reviewButton?: label - a row button for the same }
+// A field's choices are limited by each parent named in `within`.
+const parents = (f) => [f.within ?? []].flat();
+const fits = (record, f, chosen) => parents(f).every((p) => underParent(record, p, chosen[p]));
+
+// One "All ..." dropdown per field. Changing a parent clears the filters that depend on it.
+export function RefFilters({ fields, lookups, filters, setFilters }) {
+  return fields.map((f) => (
+    <select key={f.name} className="w-auto" aria-label={`Filter by ${f.label.toLowerCase()}`} value={filters[f.name] ?? ''} onChange={(e) => setFilters((s) => ({ ...s, [f.name]: e.target.value, ...Object.fromEntries(fields.filter((x) => parents(x).includes(f.name)).map((x) => [x.name, ''])) }))}>
+      <option value="">All {f.label.toLowerCase()}s</option>
+      {Object.values(lookups[f.name]).filter((o) => fits(o, f, filters)).sort((x, y) => String(x[f.ref.label ?? 'name']).localeCompare(String(y[f.ref.label ?? 'name']), undefined, { numeric: true })).map((o) => <option key={o.id} value={o.id}>{o[f.ref.label ?? 'name']}</option>)}
+    </select>
+  ));
+}
+
 export default function CrudPage({ config }) {
   const { iid, uid, today, has } = useCtx();
   const [editing, setEditing] = useState(null);
+  const [importing, setImporting] = useState(false);
+  const [review, setReview] = useState(null); // { courseId, auto } - semesters waiting for approval
   const [showOld, setShowOld] = useState(false);
   const [q, setQ] = useState('');
   const [filters, setFilters] = useState({}); // ref field -> chosen id
@@ -27,12 +52,14 @@ export default function CrudPage({ config }) {
   const confirm = useConfirm();
   const refs = config.fields.filter((f) => f.ref);
   const { data, loading, error, reload } = useAsync(async () => {
-    const [open, rows, ...lookups] = await Promise.all([
-      refs.length ? openFilter(iid) : null,
+    const open = refs.length ? await openFilter(iid) : null;
+    const [rows, ...lookups] = await Promise.all([
       list(query(tcol(iid, config.collection), orderBy(config.orderBy ?? 'name'))),
-      ...refs.map((f) => list(tcol(iid, f.ref.collection))),
+      ...refs.map((f) => open[f.ref.collection] ?? list(tcol(iid, f.ref.collection))),
     ]);
-    return { open, rows, lookups: Object.fromEntries(refs.map((f, i) => [f.name, byId(lookups[i])])), raw: lookups };
+    const found = Object.fromEntries(refs.map((f, i) => [f.name, byId(lookups[i])]));
+    Object.assign(found, config.labels?.(found)); // names that need more to tell them apart
+    return { open, rows: config.fill ? rows.map((r) => config.fill(r, found)) : rows, lookups: found };
   }, [iid, config.collection]);
 
   if (loading) return <Loading />;
@@ -76,17 +103,30 @@ export default function CrudPage({ config }) {
     reload();
   });
 
+  const toggle = (r) => action.run(async () => {
+    const status = r.status === 'INACTIVE' ? 'ACTIVE' : 'INACTIVE';
+    const problem = config.check?.({ ...r, status }, data.lookups, r, data.rows);
+    if (problem) throw new Error(problem);
+    if (status === 'INACTIVE') await config.beforeInactive?.(iid, r.id, r.name);
+    const batch = writeBatch(db);
+    audit(batch, { iid, uid }, `${config.singular.toUpperCase()}_${status === 'ACTIVE' ? 'REACTIVATED' : 'DEACTIVATED'}`, config.collection, r.id, { name: r.name });
+    batch.update(tdoc(iid, config.collection, r.id), { status, updatedAt: serverTimestamp() });
+    await batch.commit();
+    reload();
+  });
+
+  const askDeactivate = (r) => action.run(async () => {
+    const note = await config.inactiveNote?.(iid, r.id);
+    confirm.ask({ title: `Deactivate this ${config.singular}?`, body: `${r.name} is no longer offered for new records. Its existing records stay.${note ? ` ${note}` : ''}`, label: 'Deactivate' }, () => toggle(r));
+  });
+
   return (
     <>
       <Alert kind="error">{action.error}</Alert>
       <div className="mb-3 flex flex-wrap items-center gap-3">
         <Button variant="primary" onClick={() => setEditing({})}>Add {config.singular}</Button>
-        {refFields.map((f) => (
-          <select key={f.name} className="w-auto" aria-label={`Filter by ${f.label.toLowerCase()}`} value={filters[f.name] ?? ''} onChange={(e) => setFilters((s) => ({ ...s, [f.name]: e.target.value, ...Object.fromEntries(refFields.filter((x) => x.within === f.name).map((x) => [x.name, ''])) }))}>
-            <option value="">All {f.label.toLowerCase()}s</option>
-            {Object.values(data.lookups[f.name]).filter((o) => !f.within || underParent(o, f.within, filters[f.within])).sort((x, y) => String(x[f.ref.label ?? 'name']).localeCompare(String(y[f.ref.label ?? 'name']))).map((o) => <option key={o.id} value={o.id}>{o[f.ref.label ?? 'name']}</option>)}
-          </select>
-        ))}
+        {config.importForm && <Button onClick={() => setImporting(true)}>Import CSV</Button>}
+        <RefFilters fields={refFields} lookups={data.lookups} filters={filters} setFilters={setFilters} />
         {hasStatus && <Switch label="Show inactive" checked={showOld} onChange={setShowOld} />}
         <SearchBox value={q} onChange={setQ} />
       </div>
@@ -94,25 +134,40 @@ export default function CrudPage({ config }) {
         filter={false}
         rows={rows}
         empty={q.trim() || Object.values(filters).some(Boolean) ? 'Nothing matches your search or filters.' : `No ${config.singular} to show.`}
-        columns={colFields.map((f) => ({ key: f.name, label: f.label, text: (r) => show(r, f), render: (r) => (f.name === 'status' && r.status ? <Badge kind={r.status === 'ACTIVE' ? 'ok' : 'bad'}>{r.status}</Badge> : show(r, f)) }))}
+        columns={colFields.map((f) => ({ key: f.name, label: f.label, text: (r) => show(r, f), render: (r) => (f.name === 'status' && (r.status ?? f.default) ? <Badge kind={(r.status ?? f.default) === 'ACTIVE' ? 'ok' : 'bad'}>{r.status ?? f.default}</Badge> : show(r, f)) }))}
         actions={(r) => (
           <>
             <Button small onClick={() => setEditing(r)}>Edit</Button>{' '}
+            {config.reviewButton && <><Button small onClick={() => setReview({ courseId: r.id })}>{config.reviewButton}</Button>{' '}</>}
+            {config.toggle && (r.status === 'INACTIVE'
+              ? <><Button small disabled={action.busy} onClick={() => toggle(r)}>Activate</Button>{' '}</>
+              : <><Button small disabled={action.busy} onClick={() => askDeactivate(r)}>Deactivate</Button>{' '}</>)}
             <Button small variant="danger" disabled={action.busy} onClick={() => confirm.ask({ title: `Delete this ${config.singular}?`, body: `${r.name ?? r.label} is removed for good.`, label: 'Delete' }, () => remove(r))}>Delete</Button>
           </>
         )}
       />
       {confirm.dialog}
-      {editing && (
+      {importing && <config.importForm onClose={(saved) => { setImporting(false); if (saved) reload(); }} />}
+      {editing && !editing.id && config.createForm && (
+        <config.createForm lookups={data.lookups} open={data.open} onClose={(saved) => { setEditing(null); if (saved) reload(); }} />
+      )}
+      {editing && (editing.id || !config.createForm) && (
         <RecordForm
           config={config}
           record={editing}
           rows={data.rows}
           lookups={data.lookups}
           open={data.open}
-          onClose={(saved) => { setEditing(null); if (saved) reload(); }}
+          onClose={(saved) => {
+            setEditing(null);
+            if (!saved) return;
+            reload();
+            const courseId = config.review?.(saved.id, saved.data);
+            if (courseId) setReview({ courseId, auto: true });
+          }}
         />
       )}
+      {review && <SemesterReview {...review} onClose={(changed) => { setReview(null); if (changed) reload(); }} />}
     </>
   );
 }
@@ -122,14 +177,15 @@ function RecordForm({ config, record, rows, lookups, open, onClose }) {
   const initial = Object.fromEntries(config.fields.map((f) => [f.name, record[f.name] ?? f.default ?? '']));
   const { values, bind, set } = useForm(initial);
   const { busy, error, run } = useAction();
+  const warned = useRef('');
   // Choosing a parent empties the fields that depend on it, so a stale child is never saved.
-  const pick = (f) => (v) => set((s) => ({ ...s, [f.name]: v, ...Object.fromEntries(config.fields.filter((x) => x.within === f.name).map((x) => [x.name, ''])) }));
+  const pick = (f) => (v) => set((s) => ({ ...s, [f.name]: v, ...Object.fromEntries(config.fields.filter((x) => parents(x).includes(f.name)).map((x) => [x.name, ''])) }));
 
   const submit = (e) => {
     e.preventDefault();
     run(async () => {
       const data = {};
-      for (const f of config.fields) {
+      for (const f of config.fields.filter((x) => x.type !== 'departments')) {
         let v = values[f.name];
         if (f.type === 'number') v = Number(v);
         if (f.type === 'bool') v = v === true || v === 'true';
@@ -143,17 +199,35 @@ function RecordForm({ config, record, rows, lookups, open, onClose }) {
       // The browser's own min can be edited away, so it is checked again here.
       const low = config.fields.find((f) => f.type === 'number' && f.min !== undefined && !(data[f.name] >= f.min));
       if (low) throw new Error(`${low.label} cannot be less than ${low.min}.`);
+      const high = config.fields.find((f) => f.max !== undefined && data[f.name] > f.max);
+      if (high) throw new Error(`${high.label} cannot be more than ${high.max}.`);
       for (const name of config.unique ?? []) {
         const same = rows.find((r) => r.id !== record.id && (!config.scope || underParent(r, config.scope, data[config.scope])) && String(r[name] ?? '').toLowerCase() === String(data[name]).toLowerCase());
         if (same) throw new Error(`Another ${config.singular} (${same.name ?? same.label}) already has the ${config.fields.find((f) => f.name === name).label.toLowerCase()} ${data[name]}.`);
       }
-      const problem = config.check?.(data, lookups);
+      const problem = config.check?.(data, lookups, record, rows);
       if (problem) throw new Error(problem);
+      // Enrollments, classes and exams hold their own copy of where the record sits, so it cannot move under them.
+      const lock = config.lockedWhenUsed;
+      if (record.id && lock?.fields.some((name) => record[name] && record[name] !== data[name])) {
+        const found = await Promise.all(lock.by.map((name) => list(query(tcol(iid, name), where(lock.key ?? 'semesterId', '==', record.id), limit(1)))));
+        if (found.some((x) => x.length)) throw new Error(lock.message ?? `This ${config.singular} has students, classes or exams, so it cannot be moved. Rename it or deactivate it instead.`);
+      }
+      if (record.id && data.status === 'INACTIVE' && record.status !== 'INACTIVE') {
+        await config.beforeInactive?.(iid, record.id, record.name);
+        const note = await config.inactiveNote?.(iid, record.id);
+        if (note && warned.current !== note) {
+          warned.current = note;
+          throw new Error(`${note} Press Save again to make it inactive.`);
+        }
+      }
+      const departments = record.id ? [] : config.fields.filter((f) => f.type === 'departments').flatMap((f) => parseDepartments(values[f.name]));
       const ref = record.id ? tdoc(iid, config.collection, record.id) : doc(tcol(iid, config.collection));
       const batch = writeBatch(db);
       audit(batch, { iid, uid }, `${config.singular.toUpperCase().replaceAll(' ', '_')}_${record.id ? 'UPDATED' : 'CREATED'}`, config.collection, ref.id, { name: data.name ?? data.label });
       if (!record.id) {
         batch.set(ref, { ...data, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+        for (const d of departments) batch.set(doc(tcol(iid, 'departments')), { ...d, courseId: ref.id, status: 'ACTIVE', createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
         await batch.commit();
         await config.onSaved?.(iid, ref.id, data, today(), true);
       } else {
@@ -169,13 +243,13 @@ function RecordForm({ config, record, rows, lookups, open, onClose }) {
         // On every save, not only on a change, so saving again repairs copies that are already stale.
         await config.onSaved?.(iid, record.id, data, today(), false);
       }
-      onClose(true);
+      onClose({ id: ref.id, data });
     });
   };
 
   const options = (f) =>
     f.ref
-      ? Object.values(lookups[f.name]).filter((d) => (open(d) || d.id === record[f.name]) && (!f.within || underParent(d, f.within, values[f.within]))).map((d) => ({ value: d.id, label: d[f.ref.label ?? 'name'] ?? d.id }))
+      ? Object.values(lookups[f.name]).filter((d) => (open(d) || d.id === record[f.name]) && fits(d, f, values)).map((d) => ({ value: d.id, label: d[f.ref.label ?? 'name'] ?? d.id }))
       : f.options;
 
   return (
@@ -183,8 +257,10 @@ function RecordForm({ config, record, rows, lookups, open, onClose }) {
       <form onSubmit={submit}>
         <Alert kind="error">{error}</Alert>
         <div className="form-grid">
-          {config.fields.map((f) =>
-            f.ref || f.options || f.type === 'bool' ? (
+          {config.fields.filter((f) => f.type !== 'departments' || !record.id).map((f) =>
+            f.type === 'departments' ? (
+              <Textarea key={f.name} label={f.label} hint={f.hint} rows={3} {...bind(f.name)} />
+            ) : f.ref || f.options || f.type === 'bool' ? (
               <Select
                 key={f.name}
                 label={f.label}
@@ -201,6 +277,7 @@ function RecordForm({ config, record, rows, lookups, open, onClose }) {
                 hint={f.hint}
                 type={f.type ?? 'text'}
                 min={f.min}
+                max={f.max}
                 step={f.step}
                 required={f.required !== false}
                 {...bind(f.name)}

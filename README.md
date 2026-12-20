@@ -4,7 +4,7 @@ Internal college management system for Techomato: students, faculty, academics, 
 
 **Stack:** React 18, Vite 5, Tailwind CSS 4, Firebase (Auth and Firestore on the Spark plan). There is no server code and no Cloud Functions.
 
-Related documents: [product.md](product.md) (what the product does), [system_design.md](system_design.md) (how and why, including known limits), [memory.md](memory.md) (decision log).
+Related documents: [AGENTS.md](AGENTS.md) (start here to change the code), [product.md](product.md) (what it does), [system_design.md](system_design.md) (how it works and its limits), [docs/design.md](docs/design.md) (screens), [docs/testing.md](docs/testing.md), [docs/test-catalogue.md](docs/test-catalogue.md), [docs/plan.md](docs/plan.md) (known gaps).
 
 ## Architecture
 
@@ -52,9 +52,13 @@ Related documents: [product.md](product.md) (what the product does), [system_des
 - **Parent login:** on a student's page, Parent login, an admin creates a login that is tied to that student. A parent can only read that student's attendance, results, timetable, fees, calendar and announcements. Student documents and requests are not visible to a parent.
 - **Requests:** students and faculty file leave or concerns. An admin approves, rejects (reason required) or resolves them. Approved leave does not change attendance by itself.
 - **Library:** created per college by an admin (name and librarian email). Each library has its own librarian login and books. A loan is 14 days and a student may hold 3 books per library. Fines are off. The 3-book limit is checked by the app, not the rules.
-- **Retiring and deleting:** an inactive department or course, and an academic year that has ended and is not the current one, are left out of the dropdowns that create something new (including everything under them), except "Promote a class" From; the Timetable section list shows them only when "Show old sections" is ticked. Deactivating a teacher shows "No teacher" on their classes, timetable periods and posted assignments until they are replaced or reactivated, and inactive people are left out of search (except Fees). Existing records keep their names. A record on the Academics screen can be deleted only while nothing uses it. A student or faculty member can be deleted only while they have no history (enrollments, classes, attendance, marks, fees, loans, documents and so on), such as a wrong entry; otherwise deactivate them. Their login is blocked, and adding the same email again reuses it. A draft exam with no papers, and any announcement, can be deleted.
+- **Retiring and deleting:** an inactive course, department, semester or section is left out of the dropdowns that create something new (including everything under them), except "Promote a class" From; the Timetable section list shows them only when "Show old sections" is ticked. Deactivating a teacher shows "No teacher" on their classes, timetable periods and posted assignments until they are replaced or reactivated, and inactive people are left out of search (except Fees). Existing records keep their names. A record on the Academics screen can be deleted only while nothing uses it. A student or faculty member can be deleted only while they have no history (enrollments, classes, attendance, marks, fees, loans, documents and so on), such as a wrong entry; otherwise deactivate them. Their login is blocked, and adding the same email again reuses it. A draft exam with no papers, and any announcement, can be deleted.
+- **Semesters:** saving a course or a department proposes the semesters that are missing, up to the course's duration, for each active department. Nothing is written until an admin approves, and names, numbers and status can be edited first. When the duration drops, the extra semesters are renamed with `_old` and made inactive, never deleted; they are offered again if it grows. The Semesters button on a course shows the proposal at any time. A course, department or semester with a running class cannot be made inactive until its teaching assignments are ended.
+- **Sections:** choose course, department, semester and a count; they are named Section A, B and so on. Edit one to give it a room; one with students or classes cannot move to another semester. An inactive section or subject is left out of the dropdowns that create something new; its running classes carry on.
+- **Subject import:** Academics, Subjects, Import CSV with columns courseCode, departmentCode, semester, name, code, maxMarks, passMarks. Bad and already existing rows are listed and skipped.
+- **One teacher per class:** a section's subject cannot be assigned to another teacher until the running assignment is ended or replaced. This is checked by the app, not the rules.
 - **Import and promotion:** students and faculty import from CSV with row-by-row results. Promoting a class moves one section's active enrollments to another semester. If it stops part-way, run it again. CSV exports neutralise cells starting with `=`, `+`, `-` or `@`.
-- **Live refresh:** pages reload when someone else saves, at most every 2 minutes and only in the visible tab, to stay inside the free read quota. Bell and search use a few reads on load, never live listeners.
+- **Live refresh:** staff pages reload when someone else saves, at most every 2 minutes and only in the visible tab, to stay inside the free read quota. Bell and search use a few reads on load, never live listeners.
 - **Deleting a college:** on the Colleges page, Delete removes all of its records and users at once and cannot be undone. Its code can never be used again. Delete its sign-in accounts by hand in the Firebase console (the app downloads the list). See Offboarding in [system_design.md](system_design.md).
 - **Feature flags:** on the Colleges page, a platform admin can switch any module off for one college (the list is in [src/lib/features.js](src/lib/features.js)). It disappears from the menu, its address, the dashboard, notifications and search the next time users load the app. Parent and librarian logins are refused while their feature is off, and "Download everything" still includes its records. Records are kept. This hides the feature in the app; the security rules do not block it.
 - **Offline:** a service worker keeps the app shell only. Data is never cached by it, and saving needs a connection.
@@ -90,7 +94,7 @@ Demo logins: `principal@demo.test`, `teacher@demo.test`, `student@demo.test`, `l
 ## Testing
 
 ```bash
-npm test             # business rules and UI behaviour, no emulator needed
+npm test             # business rules and screens, fails under 95% coverage, no emulator needed
 npm run test:rules   # Security Rules against the Firestore emulator (needs Java)
 ```
 
@@ -103,7 +107,7 @@ The rules suite covers college isolation, role limits, audit entries, attendance
 3. **Hosting**, either:
    - **Firebase Hosting:** `npm run build`, then `npx firebase deploy --only hosting`.
    - **Vercel:** import the repo (framework Vite). [vercel.json](vercel.json) sets the build, the page-reload rewrite and security headers. Add the `VITE_*` values as environment variables with `VITE_USE_EMULATOR=false`. Add the Vercel domain under Firebase console, Authentication, Settings, Authorized domains, or sign-in fails.
-4. **First platform admin:** run [scripts/create-platform-admin.js](scripts/create-platform-admin.js) with `PLATFORM_ADMIN_PASSWORD` set and a service-account key kept outside this repository. Then sign in, create a college (this creates its first Super Admin) and set up departments, courses, subjects, years, semesters, sections, faculty and students.
+4. **First platform admin:** run [scripts/create-platform-admin.js](scripts/create-platform-admin.js) with `PLATFORM_ADMIN_PASSWORD` set and a service-account key kept outside this repository. Then sign in, create a college (this creates its first Super Admin) and set up courses, departments, semesters, sections, subjects, faculty and students.
 5. **App Check (recommended):** register the web app with reCAPTCHA v3, set `VITE_APPCHECK_SITE_KEY`, and watch in monitor mode before enforcing. Leave the key empty for local work. On Vercel, register that domain for the key too.
 6. **Site address:** set `VITE_SITE_URL` so link previews work, and `VITE_CONTACT_EMAIL` to show a Contact button on the public page.
 

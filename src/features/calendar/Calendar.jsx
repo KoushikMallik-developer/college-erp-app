@@ -67,7 +67,7 @@ export default function Calendar() {
         <Button small onClick={() => shift(1)} aria-label="Next month">›</Button>
         <Button small onClick={() => { const [y, m] = today().split('-').map(Number); setMonth(new Date(y, m - 1, 1)); }}>Today</Button>
       </div>
-      {loading ? <Loading /> : (
+      {loading ? <Loading /> : data && (
         <>
           <div className="mb-4 grid grid-cols-7 gap-1.5">
             {WEEKDAYS.map((w) => <div className="py-1.5 text-center text-[11px] font-semibold tracking-[.5px] text-muted uppercase" key={w}>{w}</div>)}

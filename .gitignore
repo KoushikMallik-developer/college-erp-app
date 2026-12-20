@@ -9,3 +9,4 @@ service-account*.json
 .firebase
 .vercel
 graphify-out/
+coverage/

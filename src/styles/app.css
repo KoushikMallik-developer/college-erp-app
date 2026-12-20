@@ -157,6 +157,14 @@
   th { font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); background: var(--soft); white-space: nowrap; font-weight: 600; position: sticky; top: 0; }
   /* wide grids scroll sideways inside their box; the first column stays in view */
   table:not(.stack) tbody th[scope=row] { position: sticky; left: 0; background: var(--soft); z-index: 1; }
+  /* a wide table keeps its row buttons in view */
+  /* narrower than this the fixed buttons would cover whole columns */
+  @media (min-width: 1280px) {
+    .stack .actions { position: sticky; right: 0; background: var(--card); }
+    .stack th.actions { background: var(--soft); z-index: 1; }
+    /* nine or more columns: tighter cells, so the fixed buttons do not cover the last ones */
+    .stack:has(th:nth-child(9)) :is(th, td) { padding-inline: 9px; }
+  }
   /* Phones: each row becomes a card, the column name shown beside each value (the cell carries data-label). */
   @media (max-width: 800px) {
     th, td { padding: 10px 12px; }

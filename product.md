@@ -1,154 +1,124 @@
-# College Management System — Product Requirements (MVP)
+# Techomato Colleges: product
 
-**Version:** 1.2  
-**Status:** Proposed MVP  
-**Last updated:** 2026-10-31  
-**Frontend/backend platform:** React.js + Firebase (Spark free plan for the pilot; Blaze before onboarding several paying colleges)
+Last updated: 2026-12-20. This describes what the app does today. How it works inside is in [system_design.md](system_design.md).
 
-## 1. Product overview
+## 1. What it is
 
-A responsive web-based College Management System (CMS) that centralizes student, faculty, academic, attendance, and examination workflows. It is a multi-tenant software-as-a-service (SaaS) product: many colleges (tenants) share one deployment, and each college sees only its own data. The product should remain modular so it can be extended with additional modules later.
+A web app that runs a college's daily work: students, staff, academics, timetable, attendance, exams, fees, assignments, library, calendar and announcements. Many colleges share one deployment, and each college sees only its own data.
 
-### Goals
-- Replace fragmented spreadsheets and paper registers with structured records.
-- Give administrators a reliable operational overview.
-- Let faculty record attendance and marks without accessing unrelated data.
-- Let students view their own academic information.
-- Keep every college's data completely separate from every other college's.
-- Keep the first release simple, secure, and free to run on the Firebase Spark plan.
+**Goals**
+- Replace spreadsheets and paper registers with one set of records.
+- Let teachers record attendance and marks only for their own classes.
+- Let students and parents see their own information.
+- Keep each college's data separate.
+- Stay free to run on the Firebase Spark plan for a pilot.
 
-### Out of scope for MVP
-Fees, payments and receipts (no payment system), online admission applications, hostel, transport, payroll, placement, inventory, AI, mobile apps, online exams, parent portal, automated timetable generation, SaaS subscription billing, self-service college sign-up (the Platform Admin creates and suspends colleges by hand), and custom domains or branding.
+**Not included:** online payments, admission applications, hostel, transport, payroll, placements, inventory, mobile store apps, push notifications, online exams, subscription billing, self-service college sign-up, custom domains or branding per college.
 
-## 2. User roles
+## 2. Roles
 
-| Role | Core permissions |
+| Role | What they do |
 |---|---|
-| Platform Admin | The SaaS owner. Creates, suspends, reactivates and deletes colleges and manages each college's first Super Admin. Cannot read any college's students, attendance, or marks |
-| Super Admin | Manage the college's configuration, user accounts, roles, and all of the college's records |
-| College Admin | Manage students, faculty, academics, timetables, attendance oversight, exams, announcements, and reports |
-| Faculty | View assigned subjects/classes, record attendance and marks for assigned classes |
-| Student | View own profile, timetable, attendance, and published results |
+| Platform Admin | Owns the deployment. Creates, suspends and deletes colleges, switches modules on or off per college, adds other platform admins. Cannot read a college's data, except while deleting that college |
+| Super Admin | Everything a College Admin does, plus college settings, the CSV backup, and creating College Admins |
+| College Admin | Students, faculty, academics, timetable, attendance, exams, assignments, class materials, fees, library, calendar, announcements, requests, users and the audit log |
+| Faculty | Attendance, marks, assignments, class materials, own timetable, library, calendar, leave requests and concerns |
+| Student | Own attendance, results, hall ticket, timetable, assignments, fees, class materials, library loans, calendar, requests |
+| Parent | Read-only view of one student: attendance, results, timetable, fees, calendar, announcements |
+| Librarian | Books and loans of their own library, calendar, announcements |
 
-Access is deny-by-default and scoped to the user's assigned records. Every college is a separate tenant: a user belongs to exactly one college and cannot read or write another college's data. One email address belongs to one college. A suspended college is locked out on the next request. Roles and account status are stored in the user's profile document and enforced by Firestore Security Rules on every request, not only by frontend route guards. Deactivating a user takes effect immediately.
+A user belongs to one college, and one email address belongs to one college. A deactivated user or a suspended college is refused on the next request.
 
-## 3. MVP modules and requirements
+## 3. Academic structure
 
-### 3.1 Dashboard
-- **DASH-01:** Show total active students, active faculty, departments, and courses.
-- **DASH-02:** Show today's student attendance summary.
-- **DASH-03:** Show recent announcements; admin can create, edit, and archive announcements.
-- **DASH-04:** Restrict widgets and data according to the signed-in user's role and scope.
+```
+Course (B.Tech)  →  Department (CSE)  →  Semester (CSE Semester 1)  →  Section (Section A)
+Subject belongs to a course, a department and a semester number.
+Teaching assignment = one teacher + one subject + one section.
+Enrollment = one student in one section for one semester.
+```
 
-### 3.2 Student management
-- **STU-01:** Create, view, update, and deactivate student profiles.
-- **STU-02:** Store unique enrollment number, contact details, admission date, department, course, and status. Batch, semester, and section come from the student's enrollment record for each academic period.
-- **STU-03:** Upload and access student documents (PDF, JPEG, PNG, up to 900 KB each, at most 5 files per student). Files are stored privately inside the college's Firestore data; only admins of the college upload them, and only those admins and the student can open them.
-- **STU-04:** Search, filter, and paginate student records.
-- **STU-05:** Preserve historical academic records after deactivation.
+- A course has a duration in semesters (1 to 20).
+- A student's **academic year** (such as 2025-2029) is a detail on the student only. The semester decides their current class.
 
-### 3.3 Faculty management
-- **FAC-01:** Create, view, update, and deactivate faculty profiles.
-- **FAC-02:** Assign department, subjects, and class/section responsibilities.
-- **FAC-03:** Record and review faculty attendance.
-- **FAC-04:** Prevent unassigned faculty from changing another class's records.
-- **FAC-05:** Faculty can upload their own documents (for example a CV or certificates; PDF, JPEG, PNG, up to 900 KB each, at most 5 files). Only that faculty member and the college's admins can open them.
+### 3.1 Semesters
+- Saving a course or a department **proposes** the missing semesters, for each active department, up to the course's duration. Nothing is saved until an admin approves. Names, numbers and status can be edited first.
+- When the duration drops, extra semesters are renamed with `_old` and made inactive. They are offered again if the duration grows.
+- One active semester per department and number. The number cannot exceed the course duration.
 
-### 3.4 Academic management
-- **ACA-01:** Manage departments, courses/programs, subjects, academic years, semesters, sections, and batches.
-- **ACA-02:** Assign subjects to courses/semesters and faculty to class/subject offerings.
-- **ACA-03:** Enroll students into an academic-year/semester section.
-- **ACA-04:** Create and view a basic weekly timetable with classroom, period, subject, and faculty.
-- **ACA-05:** Reject duplicate/conflicting room, faculty, or section timetable slots (room names compared ignoring letter case), including when two admins save at the same time.
+### 3.2 Sections
+- "Add section" asks course, department, semester and a count, and creates Section A, B and so on. The room is added later.
 
-### 3.5 Attendance management
-- **ATT-01:** Faculty can record student attendance for assigned class sessions using Present, Absent, or Leave.
-- **ATT-02:** Record faculty daily attendance using the same statuses.
-- **ATT-03:** Allow authorized edits. Every edit to an existing record keeps a log of who changed it, the old value, and the new value.
-- **ATT-04:** Calculate attendance percentage as present sessions / (present + absent sessions) × 100. Sessions marked Leave are excluded. There is no leave approval step in the MVP.
-- **ATT-05:** Filter attendance by date, subject, class, and student; export basic reports.
+### 3.3 Subjects
+- Added one at a time, or imported from CSV with the columns `courseCode, departmentCode, semester, name, code, maxMarks, passMarks`. Bad and existing rows are listed and skipped.
 
-### 3.6 Examination and results
-- **EXM-01:** Create exams with type, course, semester, academic year, and date range.
-- **EXM-02:** Configure subject-wise maximum and passing marks.
-- **EXM-03:** Assigned faculty enter marks for their students; validation prevents out-of-range marks.
-- **EXM-04:** Compute total, percentage, and pass/fail according to configured rules.
-- **EXM-05:** Admin reviews and publishes results as a single step, and publishing is blocked while any student's marks are missing (a student who did not sit a paper is marked absent); students see only their own results, and only after publication.
-- **EXM-06:** Export basic student result reports (CSV, or print to PDF from the browser).
+### 3.4 Teaching assignments
+- A subject in a section has one running teacher. Another can take over only after **End** or **Replace teacher**.
+- A replaced or ended assignment stays as history. It can be deleted only if nothing was recorded under it.
 
-### 3.7 Class materials
-- **MAT-01:** Faculty upload class materials (PDF, JPEG, PNG, up to 900 KB each) to a class they currently teach (at most 20 files per class), and can remove their own uploads.
-- **MAT-02:** Students enrolled in that class (same section and semester, not withdrawn) and the college's admins can open the materials; no one else can. Students cannot upload or delete.
-- **MAT-03:** A replaced teacher can no longer upload to that class; materials already uploaded stay available to the class.
+### 3.5 Inactive, delete and move
+- Courses, departments, semesters, sections and subjects can be made inactive. They then disappear from lists that create new records. Existing records keep their names.
+- A course, department or semester with a running class cannot be made inactive.
+- If students are still enrolled there, the admin is told how many and must confirm before it is made inactive or retired.
+- A record can be deleted only while nothing uses it.
+- A department cannot move to another course once it has semesters, subjects or students. A semester or section with students, classes or exams cannot be moved. A subject with teaching assignments or exam papers cannot move to another course, department or semester.
 
-## 4. Key user journeys
+## 4. Students and faculty
 
-1. **College setup:** Platform Admin creates the college and its first Super Admin → Super Admin completes institution settings → academic year → departments → courses → subjects → semesters/sections → faculty assignments.
-2. **Student onboarding:** College Admin creates student → assigns course/batch/semester/section → optionally uploads documents → creates the student's login and sends a password-reset email.
-3. **Daily attendance:** Faculty opens assigned class → selects session/date → marks attendance → saves → student views attendance percentage.
-4. **Results:** Admin creates exam → faculty enters marks → admin verifies/publishes → student views published result.
-5. **Class materials:** Faculty uploads a file to a class they teach → students enrolled in that class open it.
+- Create, edit, import from CSV (row by row results), export to CSV, deactivate.
+- Enrollment numbers are unique in a college, ignoring letter case, and cannot be changed. Employee codes are unique.
+- A login is created with the person. They set their own password from an email.
+- A student or faculty member can be **deleted** only while they have no history. Otherwise deactivate them, which also blocks their login.
+- Deactivating a teacher shows "No teacher" on their classes until a replacement or reactivation.
+- **Promote a class** moves one section's students to another semester. If it stops part way, run it again.
+- Documents: PDF, JPEG or PNG, at most 900 KB each, 5 per student and 5 per faculty member. Large photos are shrunk in the browser.
+- **Parent login:** an admin creates it on the student's page.
 
-## 5. MVP screens
+## 5. Timetable
 
-- Login, password reset, profile, role-aware dashboard
-- Students: list, create/edit, details, documents
-- Faculty: list, create/edit, details, subject assignments
-- Academics: departments, courses, subjects, academic years, semesters, batches/sections, timetable
-- Attendance: class register, faculty register, reports
-- Exams: exam list/setup, marks entry, publish results, student result view
-- Class materials: faculty upload per class, student list per enrolled class; faculty profile documents
-- Announcements and basic user administration
-- Platform (Platform Admin only): college list, create college, suspend/reactivate, delete
+- A week of Monday to Saturday, with numbered periods and start and end times.
+- No room, teacher or section can be booked twice in one period.
+- **Generate** asks when the college starts and ends and how long a class is. It fills empty periods, or replaces the week, and reports classes it could not place.
+- **One-day change:** cancel a class or name a substitute for one date. The substitute's own classes are not checked for a clash.
+- Students and faculty get an on-screen message before, at the start of, and after a class, only while the app is open.
 
-## 6. Nonfunctional requirements
+## 6. Attendance
 
-- **Security:** Firebase Authentication; strict tenant isolation (each college's data lives under its own path and rules check the user's college on every request); roles and active status in the user profile, checked by least-privilege Firestore Security Rules on every request (files are stored in Firestore and use the same rules); App Check enabled; no Admin credentials in the browser; audit log that cannot be edited or deleted.
-- **Privacy:** Minimize personal data; use private document storage; define retention and deletion procedures; do not collect Aadhaar unless a clear lawful need is established.
-- **Reliability:** Store attendance as one document per student per subject assignment so the free 1 GiB storage and daily read quota last. Use batched writes and transactions for related changes; use deterministic document IDs to prevent duplicates; the project keeps no backups of its own (the Spark plan has none managed).
-- **Performance:** Paginate large lists; use indexed queries; avoid unbounded collection reads; use count queries for totals.
-- **Cost and quota control:** The Spark plan stops service for all colleges when the shared daily free quotas are used up, so it fits a pilot of one or two colleges only; move to the Blaze plan before onboarding more. Estimate reads and writes per screen, avoid real-time listeners on large collections, spread bulk marks entry and result publishing over several days, and plan an upgrade to the Blaze plan before nearing the limits.
-- **Accessibility:** Responsive UI, keyboard support, semantic labels, and reasonable contrast.
-- **Observability:** Firebase console usage metrics and error monitoring for the web app.
-- **Exports:** CSV for key lists and reports; PDF through the browser's print function.
+- A teacher marks Present, Absent or Leave for their class, date and period.
+- Percentage = present / (present + absent). Leave is not counted.
+- A correction to a saved mark is logged in the audit log.
+- Students see how many classes they must attend to reach 75%, or how many they may still miss.
+- Admins record faculty attendance, and can list students under 75% and print the report.
 
-## 7. Acceptance criteria
+## 7. Exams and results
 
-- Each role sees only authorized pages and data; cross-student and cross-faculty access is denied by Security Rules.
-- A deactivated user is denied on their next request, even with a valid session.
-- A user of college A cannot read or write any data of college B, including by guessing document IDs or sending another college's ID in a request.
-- A suspended college is denied on the next request. The Platform Admin cannot read a college's students, marks, or attendance, and cannot create a Super Admin for an existing college.
-- A student can open only their own files. A user of another college, or a suspended college, is refused by the rules.
-- Class materials can be opened only by admins, the teacher, and students enrolled in that class. A replaced teacher cannot upload, and students cannot upload or delete. A faculty member's own documents are visible only to them and admins. Uploads over the size limit or past the per-folder file cap are refused, and file content cannot be read until its upload is complete.
-- Two colleges can use the same enrollment number, room name, and timetable slot without conflict.
-- An admin can configure a department, course, semester, section, faculty assignment, and student enrollment end-to-end.
-- Faculty can save and correct attendance for assigned sessions; every correction is logged with the old and new value; a second session or duplicate record for the same slot cannot be created.
-- Student attendance percentage matches the documented calculation.
-- Two timetable slots that clash on room, faculty, or section cannot both be saved, including concurrent saves and room names that differ only in letter case.
-- When a teacher is replaced, the old teacher can no longer edit that class's attendance and the new teacher can mark it.
-- Deactivating a student or faculty member also blocks their login.
-- Duplicate enrollment numbers within a college are rejected, including ones that differ only in letter case, and an enrollment number cannot be changed to another student's.
-- Faculty cannot save attendance or marks for a section, subject, or semester other than their assignment; marks cannot change after results are published.
-- College Admin cannot create, change, or demote a Super Admin or another College Admin; audit entries cannot be reused to cover several edits.
-- Marks outside allowed ranges are rejected; unpublished results are invisible to students; a failed publish shows nothing to students.
-- Dashboard metrics reconcile with underlying records.
-- Firestore Security Rules are tested in the Firebase Emulator Suite before release, including batch sizes that stay within rule lookup limits. The file content rules are tested (size, status, who can read).
+- An admin creates an exam for a semester and adds papers with maximum and pass marks (maximum above 0, pass from 0 to the maximum), and optional date, time and room.
+- Faculty enter marks one class at a time: a teacher of the same subject in several sections picks each in turn.
+- Teachers enter marks for their own classes. A missing student is marked absent.
+- Results can be published only when every enrolled student has a mark for every paper. Marks are locked after publishing. Unpublish to correct them; publishing again removes the results of students who are no longer in the class. If a class's teacher was replaced, the new teacher cannot change the earlier marks: an admin sees them under **Check for missing marks** and can remove them to be entered again.
+- Students see only their own published results, with SGPA per exam and CGPA overall. Grade points are set in college settings. All papers weigh the same.
+- Students can print a hall ticket.
 
-## 8. Release plan
+## 8. Other modules
 
-| Milestone | Deliverable |
+| Module | Rules |
 |---|---|
-| M1 | React/Vite setup, Firebase project, Authentication, tenant model and Platform Admin, user profiles and roles, Security Rules with tenant isolation tests, academic structure |
-| M2 | Student/faculty profiles, enrollments and assignments, student and faculty file upload (files in Firestore) |
-| M3 | Timetable, attendance and class materials |
-| M4 | Exams, marks, result publication, dashboards/reports |
-| M5 | Security-rule tests, end-to-end tests, an offboarding procedure, quota review, pilot deployment with one college |
+| Assignments | A teacher posts a task with a due date and optional link. Students submit a link and may replace it until the due date. A posted task cannot be edited |
+| Class materials | The teacher or an admin uploads files (20 per class). Enrolled students read them |
+| Fees | A ledger of charges and payments. Entries cannot be edited or deleted. No online payment |
+| Library | Created by an admin, with its own librarian login. 14-day loans, at most 3 per student per library, no fines |
+| Requests | Students and faculty file leave or concerns. An admin approves, rejects with a reason, resolves or revokes. Approved leave does not change attendance |
+| Calendar | Holidays, exams and events, with optional sign-up |
+| Announcements | Posted by admins to chosen roles. The role choice filters the screen only |
+| Search, notification bell | Ctrl K or `/` to search. The bell shows new items |
 
-## 9. Product decisions to confirm
+A Platform Admin can switch any module off for a college (timetable, attendance, exams, assignments, materials, fees, library, calendar, requests, announcements, documents, parent logins, search, notifications). This hides it in the app. It does not delete records.
 
-- Which Firebase plan runs the paid multi-college launch? Spark's shared quotas fit a pilot only; Blaze is expected.
-- Semester-based only, or also annual programs?
-- Are grade/SGPA calculations needed in MVP, or percentage and pass/fail only?
-- Firebase Storage needs the Blaze plan. Until then files stay inside Firestore: small (900 KB each) and counted against the shared 1 GiB limit. Is that enough for student documents?
+## 9. Quality requirements
 
-**Default assumptions:** colleges share one Firebase project and are created by the Platform Admin by hand; one email address belongs to one college; the pilot runs one college; semester-based programs; percentage/pass-fail results; leave sessions excluded from attendance percentage; no parent accounts; Firebase Spark plan.
+- **Security:** every read and write is checked by the security rules. The audit log cannot be edited or deleted.
+- **Privacy:** collect little personal data. A college can be erased completely (sign-in accounts are removed by hand).
+- **Quota:** reads and writes must stay small, because all colleges share the free daily limits.
+- **Devices:** works on phones and desktops, light and dark theme, keyboard use, readable contrast.
+- **Offline:** the app shell opens offline. Data needs a connection.
+- **Backup:** there is no automatic backup. A Super Admin downloads CSV files from college settings. Uploaded files and sign-in accounts are not in them.

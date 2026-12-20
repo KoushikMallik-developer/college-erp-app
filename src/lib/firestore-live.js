@@ -1,7 +1,7 @@
 // Stands in for 'firebase/firestore' (see the alias in vite.config.js). Everything is re-exported unchanged except the
 // write functions: after a successful write to college data they also touch one small "something changed" document,
 // which every signed-in user listens to (src/app/LiveProvider.jsx). That is how pages stay current without reloading.
-import { doc, serverTimestamp, setDoc as rawSet, addDoc as rawAdd, updateDoc as rawUpdate, deleteDoc as rawDelete, writeBatch as rawBatch } from '@firebase/firestore';
+import { doc, serverTimestamp, setDoc as rawSet, addDoc as rawAdd, updateDoc as rawUpdate, deleteDoc as rawDelete, writeBatch as rawBatch, runTransaction as rawTransaction } from '@firebase/firestore';
 export * from '@firebase/firestore';
 
 let target = null; // { db, iid, uid } of the signed-in college user; null for platform admins and signed-out visitors
@@ -28,6 +28,7 @@ export const setDoc = async (ref, ...a) => after(ref, await rawSet(ref, ...a));
 export const addDoc = async (ref, ...a) => after(ref, await rawAdd(ref, ...a));
 export const updateDoc = async (ref, ...a) => after(ref, await rawUpdate(ref, ...a));
 export const deleteDoc = async (ref, ...a) => after(ref, await rawDelete(ref, ...a));
+export const runTransaction = async (db, ...a) => after(null, await rawTransaction(db, ...a));
 export function writeBatch(db) {
   const batch = rawBatch(db);
   let dirty = false;

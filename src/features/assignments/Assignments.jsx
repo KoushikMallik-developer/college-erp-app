@@ -3,8 +3,8 @@ import { addDoc, deleteDoc, getDoc, query, serverTimestamp, setDoc, where } from
 import { useCtx } from '../../app/AuthProvider';
 import { ROLES, isAdminRole, tcol, tdoc } from '../../lib/tenant';
 import { currentEnrollment, taskState, validLink } from '../../lib/calc';
-import { byId, list, openClasses } from '../../lib/data';
-import { Alert, Badge, Button, Input, Loading, Modal, PageHeader, Select, Table, Textarea, useAction, useAsync, useConfirm, useForm } from '../../components/ui';
+import { byId, list, namedClasses } from '../../lib/data';
+import { Alert, Badge, Button, Input, Loading, Modal, PageHeader, Select, Table, Textarea, useAction, useAsync, useConfirm, useForm, toOptions } from '../../components/ui';
 
 const STATE = { submitted: ['ok', 'Handed in'], overdue: ['bad', 'Overdue'], open: ['warn', 'Open'] };
 
@@ -132,7 +132,7 @@ function NewTask({ admin, onClose }) {
     const rows = await list(admin
       ? query(tcol(iid, 'teachingAssignments'), where('active', '==', true))
       : query(tcol(iid, 'teachingAssignments'), where('facultyId', '==', profile.facultyId), where('active', '==', true)));
-    return openClasses(iid, rows.filter((a) => !a.teacherInactive));
+    return namedClasses(iid, rows.filter((a) => !a.teacherInactive), true);
   }, [iid]);
   const { values, bind } = useForm({ assignmentId: '', title: '', details: '', dueDate: '', linkUrl: '' });
   const { busy, error, run } = useAction();
@@ -155,7 +155,7 @@ function NewTask({ admin, onClose }) {
       <form onSubmit={submit}>
         <Alert kind="error">{error || classes.error?.message}</Alert>
         <div className="form-grid">
-          <Select label="Class" required options={(classes.data ?? []).map((a) => ({ value: a.id, label: `${a.subjectName} — ${a.facultyName}` }))} {...bind('assignmentId')} />
+          <Select label="Class" required options={toOptions((classes.data ?? []).map((a) => ({ id: a.id, name: `${[a.subjectName, a.sectionName].filter(Boolean).join(' · ')} — ${a.facultyName}` })))} {...bind('assignmentId')} />
           <Input label="Title" required maxLength={120} data-autofocus {...bind('title')} />
           <Input label="Due date" type="date" required min={today()} {...bind('dueDate')} />
           <Textarea label="Instructions (optional)" maxLength={2000} {...bind('details')} />

@@ -117,8 +117,8 @@ export async function saveStudent({ iid, uid }, values, uids) {
 
 // The departments and courses a new student can join.
 async function joinable(iid) {
-  const [open, departments, courses] = await Promise.all([openFilter(iid), list(tcol(iid, 'departments')), list(tcol(iid, 'courses'))]);
-  return { departments: departments.filter(open), courses: courses.filter(open) };
+  const open = await openFilter(iid);
+  return { departments: open.departments.filter(open), courses: open.courses.filter(open) };
 }
 
 const departmentsOf = (refs, courseId) => (refs?.departments ?? []).filter((d) => underParent(d, 'courseId', courseId));

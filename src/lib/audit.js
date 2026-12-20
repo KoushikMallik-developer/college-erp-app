@@ -24,7 +24,7 @@ const SAID = {
   MARKS_RECORD_REMOVED: 'removed a marks record', ATTENDANCE_EDIT: 'corrected attendance', CLASS_PROMOTED: 'promoted a class',
   ASSIGNMENT_REPLACED: 'replaced a teacher', COPIES_ADDED: 'added copies of a book', BOOK_ISSUED: 'issued a book', BOOK_RETURNED: 'took a book back',
   USER_CREATED: 'added an admin', USER_DEACTIVATED: 'blocked a user', USER_REACTIVATED: 'unblocked a user', FEE_CHARGED: 'charged a fee', FEE_PAYMENT_RECORDED: 'recorded a payment',
-  SETTINGS_UPDATED: 'changed the college settings', SLOT_CREATED: 'added a timetable period', SLOT_UPDATED: 'edited a timetable period', SLOT_DELETED: 'deleted a timetable period', FACULTY_ATTENDANCE_SAVED: 'saved faculty attendance', LIBRARY_TURNED_OFF: 'turned a library off', LIBRARY_TURNED_ON: 'turned a library on',
+  SEMESTERS_UPDATED: 'updated the semesters of a course', SETTINGS_UPDATED: 'changed the college settings', SLOT_CREATED: 'added a timetable period', SLOT_UPDATED: 'edited a timetable period', SLOT_DELETED: 'deleted a timetable period', FACULTY_ATTENDANCE_SAVED: 'saved faculty attendance', LIBRARY_TURNED_OFF: 'turned a library off', LIBRARY_TURNED_ON: 'turned a library on',
 };
 const NOUN = { FACULTY: 'a faculty member', ASSIGNMENT: 'a teaching assignment', ACADEMIC_YEAR: 'an academic year', EVENT: 'a calendar event', PARENT: 'a parent login' };
 const VERB = { CREATED: 'added', UPDATED: 'edited', DELETED: 'deleted', DEACTIVATED: 'deactivated', REACTIVATED: 'reactivated', RENAMED: 'renamed', PUBLISHED: 'published', ARCHIVED: 'archived', RESTORED: 'restored', ENDED: 'ended' };

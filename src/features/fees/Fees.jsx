@@ -107,7 +107,7 @@ function AdminFees() {
             <Button onClick={() => setAdding('PAYMENT')}>Record a payment</Button>
             <Button onClick={() => setStudent(null)}>Change student</Button>
           </div>
-          {ledger.loading ? <Loading /> : <Ledger entries={ledger.data} />}
+          {ledger.loading ? <Loading /> : ledger.data && <Ledger entries={ledger.data} />}
           <p className="muted">Entries cannot be edited or deleted. To fix a mistake, add a new entry that cancels it.</p>
         </>
       )}

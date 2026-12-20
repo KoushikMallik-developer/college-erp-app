@@ -557,8 +557,18 @@ service cloud.firestore {
 
       // Papers can change only while the exam is a draft.
       match /examSubjects/{id} {
-        allow create, update: if isAdmin(iid)
-          && get(/databases/$(database)/documents/institutions/$(iid)/exams/$(request.resource.data.examId)).data.status == 'DRAFT';
+        function validMarks() {
+          return request.resource.data.maxMarks is number && request.resource.data.passMarks is number
+            && request.resource.data.maxMarks > 0
+            && request.resource.data.passMarks >= 0 && request.resource.data.passMarks <= request.resource.data.maxMarks;
+        }
+        function draft() {
+          return get(/databases/$(database)/documents/institutions/$(iid)/exams/$(request.resource.data.examId)).data.status == 'DRAFT';
+        }
+        allow create: if isAdmin(iid) && draft() && validMarks();
+        // An older paper with odd marks can still be renamed.
+        allow update: if isAdmin(iid) && draft()
+          && (validMarks() || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['maxMarks', 'passMarks']));
         allow delete: if isAdmin(iid)
           && get(/databases/$(database)/documents/institutions/$(iid)/exams/$(resource.data.examId)).data.status == 'DRAFT';
       }
@@ -610,6 +620,9 @@ service cloud.firestore {
         allow list: if isAdmin(iid);
         allow create, update: if isAdmin(iid)
           && get(/databases/$(database)/documents/institutions/$(iid)/exams/$(request.resource.data.examId)).data.status == 'DRAFT';
+        // Publishing again drops the results of students who are no longer in the class.
+        allow delete: if isAdmin(iid)
+          && get(/databases/$(database)/documents/institutions/$(iid)/exams/$(resource.data.examId)).data.status == 'DRAFT';
       }
 
       match /auditLogs/{logId} {

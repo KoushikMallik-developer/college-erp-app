@@ -6,7 +6,7 @@ import { useCtx } from '../../app/AuthProvider';
 import { ROLES, isWardRole, tcol, tdoc } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
 import { MIN_ATTENDANCE, STATUSES, attendanceAdvice, attendanceBySubject, attendanceEntries, dayBefore, defaultPeriod, groupByCost, percent, periodChoices, pickMark, planAttendanceWrites, recordKey, toCsv } from '../../lib/calc';
-import { byId, list, openClasses } from '../../lib/data';
+import { byId, list, namedClasses } from '../../lib/data';
 import { searchPeople } from '../../components/SearchPalette';
 import { Alert, Badge, Button, Input, Loading, PageHeader, Select, Table, Tabs, downloadCsv, useAction, useAsync, linkBtn, linkList } from '../../components/ui';
 
@@ -47,8 +47,8 @@ function StatusButtons({ value, onChange }) {
 const PERIODS = [1, 2, 3, 4, 5, 6, 7, 8];
 
 // Subject, section and teacher; an ended class also says since when, so repeated ones can be told apart.
-const classLabel = (a, sections, teacher = true) => [
-  a.subjectName, sections[a.sectionId]?.name ?? 'Section', teacher && a.facultyName,
+const classLabel = (a, teacher = true) => [
+  a.subjectName, a.sectionName ?? 'Section', teacher && a.facultyName,
 ].filter(Boolean).join(' · ') + (a.active ? '' : ` (ended${a.createdAt?.toDate ? `, from ${a.createdAt.toDate().toLocaleDateString()}` : ''})`);
 
 function ClassRegister() {
@@ -57,16 +57,15 @@ function ClassRegister() {
   const [date, setDate] = useState(today());
   const [picked, setPicked] = useState('');
   const assignments = useAsync(async () => {
-    const [classes, slots, sections] = await Promise.all([
+    const [classes, slots] = await Promise.all([
       list(query(tcol(iid, 'teachingAssignments'), where('facultyId', '==', profile.facultyId), where('active', '==', true))),
       // Timetable switched off or not readable: plain periods 1-8.
       has('timetable') ? list(query(tcol(iid, 'timetableSlots'), where('facultyId', '==', profile.facultyId))).catch(() => []) : [],
-      list(tcol(iid, 'sections')),
     ]);
-    return { classes: await openClasses(iid, classes), slots, sections: byId(sections) };
+    return { classes: await namedClasses(iid, classes, true), slots };
   }, [iid]);
   if (assignments.loading) return <Loading />;
-  const { classes, slots, sections } = assignments.data ?? { classes: [], slots: [], sections: {} };
+  const { classes, slots } = assignments.data ?? { classes: [], slots: [] };
   const a = classes.find((x) => x.id === assignmentId);
   const choices = a && date ? periodChoices(slots, a.id, date) : [];
   const period = choices.some((c) => c.value === picked) ? picked : choices.length ? defaultPeriod(choices, date === today(), now().minutes) : '1';
@@ -75,7 +74,7 @@ function ClassRegister() {
       <Alert kind="error">{assignments.error?.message}</Alert>
       <div className="row mb-3">
         <Select label="Class" value={assignmentId} onChange={(v) => { setAssignmentId(v); setPicked(''); }}
-          options={classes.map((x) => ({ value: x.id, label: classLabel(x, sections, false) }))} />
+          options={classes.map((x) => ({ value: x.id, label: classLabel(x, false) }))} />
         <Input label="Date" type="date" max={today()} value={date} onChange={(v) => { setDate(v); setPicked(''); }} />
         <Select label="Period" value={period} onChange={setPicked} options={choices.length ? choices : PERIODS.map((p) => ({ value: String(p), label: String(p) }))} />
       </div>
@@ -213,7 +212,7 @@ function FacultyRegister() {
       </div>
       <Alert kind="error">{error?.message || err}</Alert>
       <Alert kind="ok">{done}</Alert>
-      {loading ? <Loading /> : (
+      {loading ? <Loading /> : data && (
         <>
           <Table plain
             rows={data.faculty}
@@ -334,10 +333,9 @@ function Reports() {
   const [find, setFind] = useState('');
   const [lowOnly, setLowOnly] = useState(false);
   const assignments = useAsync(async () => {
-    const [rows, sections] = await Promise.all([list(tcol(iid, 'teachingAssignments')), list(tcol(iid, 'sections'))]);
-    const names = byId(sections);
+    const rows = await namedClasses(iid, await list(tcol(iid, 'teachingAssignments')));
     // Running classes first, then by subject and section.
-    return rows.map((a) => ({ ...a, label: classLabel(a, names) })).sort((x, y) => Number(y.active) - Number(x.active) || x.label.localeCompare(y.label));
+    return rows.map((a) => ({ ...a, label: classLabel(a) })).sort((x, y) => Number(y.active) - Number(x.active) || x.label.localeCompare(y.label));
   }, [iid]);
   const report = useAsync(async () => {
     if (!assignmentId) return null;

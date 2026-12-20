@@ -1,8 +1,8 @@
 import { useRef, useState } from 'react';
-import { doc, limit, orderBy, query, serverTimestamp, where, writeBatch } from 'firebase/firestore';
+import { doc, getDoc, limit, orderBy, query, serverTimestamp, where, writeBatch } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
-import { ROLES, tcol } from '../../lib/tenant';
+import { ROLES, tcol, tdoc } from '../../lib/tenant';
 import { audit, describeAction, withTeacherName } from '../../lib/audit';
 import { createAuthUser, list, sendSetPasswordEmail } from '../../lib/data';
 import { Alert, Badge, Button, Input, Loading, Modal, PageHeader, Table, Tabs, useAction, useAsync, useConfirm, useForm } from '../../components/ui';
@@ -117,14 +117,17 @@ const detail = (l) => Object.entries(l.metadata ?? {}).filter(([k, v]) => !['nam
 function AuditLog() {
   const { iid } = useCtx();
   const { data, loading, error } = useAsync(async () => {
-    const [logs, people, faculty] = await Promise.all([
-      list(query(tcol(iid, 'auditLogs'), orderBy('timestamp', 'desc'), limit(100))),
-      list(query(collection(db, 'users'), where('institutionId', '==', iid))),
-      list(tcol(iid, 'faculty')),
+    const logs = await list(query(tcol(iid, 'auditLogs'), orderBy('timestamp', 'desc'), limit(100)));
+    // Only the people these entries name: reading every user would cost a read per student on each visit.
+    // A missing or foreign record is refused by the rules, so it just stays unnamed.
+    const readEach = async (ids, ref) => Object.fromEntries(await Promise.all([...new Set(ids.filter(Boolean))]
+      .map(async (id) => [id, (await getDoc(ref(id)).catch(() => null))?.data()])));
+    const [people, faculty] = await Promise.all([
+      readEach(logs.map((l) => l.actorUid), (id) => doc(db, 'users', id)),
+      readEach(logs.map((l) => l.metadata?.facultyId), (id) => tdoc(iid, 'faculty', id)),
     ]);
-    const teachers = Object.fromEntries(faculty.map((f) => [f.id, f.name]));
-    const who = Object.fromEntries(people.map((p) => [p.id, p.displayName || p.email]));
-    return logs.map((l) => ({ ...l, metadata: withTeacherName(l.metadata, teachers), who: who[l.actorUid] ?? 'Someone else' }));
+    const teachers = Object.fromEntries(Object.entries(faculty).map(([id, f]) => [id, f?.name]));
+    return logs.map((l) => ({ ...l, metadata: withTeacherName(l.metadata, teachers), who: people[l.actorUid]?.displayName || people[l.actorUid]?.email || 'Someone else' }));
   }, [iid]);
   if (loading) return <Loading />;
   if (error) return <Alert kind="error">{error.message}</Alert>;
