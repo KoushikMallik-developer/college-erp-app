@@ -1,10 +1,10 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { doc, getDoc, limit, orderBy, query, serverTimestamp, where, writeBatch } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { ROLES, tcol, tdoc } from '../../lib/tenant';
 import { audit, describeAction, withTeacherName } from '../../lib/audit';
-import { createAuthUser, list, sendSetPasswordEmail } from '../../lib/data';
+import { commitLogin, createAuthUser, list, sendSetPasswordEmail } from '../../lib/data';
 import { Alert, Badge, Button, Input, Loading, Modal, PageHeader, Table, Tabs, useAction, useAsync, useConfirm, useForm } from '../../components/ui';
 import { collection } from 'firebase/firestore';
 
@@ -74,19 +74,18 @@ function CreateAdmin({ onClose }) {
   const { iid, uid } = useCtx();
   const { values, bind } = useForm({ name: '', email: '' });
   const { busy, error, run } = useAction();
-  const uidCache = useRef({});
   const submit = (e) => {
     e.preventDefault();
     run(async () => {
       const email = values.email.trim().toLowerCase();
-      const newUid = (uidCache.current[email] ??= await createAuthUser(email));
+      const newUid = await createAuthUser(email);
       const batch = writeBatch(db);
       const auditId = audit(batch, { iid, uid }, 'USER_CREATED', 'users', newUid, { role: ROLES.COLLEGE_ADMIN });
       batch.set(doc(db, 'users', newUid), {
         institutionId: iid, role: ROLES.COLLEGE_ADMIN, displayName: values.name.trim(), email, active: true,
         auditId, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
       });
-      await batch.commit();
+      await commitLogin(batch, email);
       await sendSetPasswordEmail(email).catch(() => {});
       onClose(true);
     });
@@ -109,7 +108,7 @@ function CreateAdmin({ onClose }) {
   );
 }
 
-const THING = { faculty: 'Faculty', students: 'Student', teachingAssignments: 'Teaching assignment', calendarEvents: 'Calendar event', academicYears: 'Academic year', auditLogs: 'Audit log', timetableSlots: 'Timetable period', announcements: 'Announcement', facultyAttendance: 'Faculty attendance', institutions: 'College settings', departments: 'Department', courses: 'Course', subjects: 'Subject', semesters: 'Semester', sections: 'Section' };
+const THING = { faculty: 'Faculty', students: 'Student', teachingAssignments: 'Teaching assignment', calendarEvents: 'Calendar event', academicYears: 'Academic year', auditLogs: 'Audit log', timetableSlots: 'Timetable period', announcements: 'Announcement', facultyAttendance: 'Faculty attendance', enrollments: 'Enrollment', exams: 'Exam', examSubjects: 'Exam paper', tasks: 'Posted assignment', timetableChanges: 'Timetable change', institutions: 'College settings', departments: 'Department', courses: 'Course', subjects: 'Subject', semesters: 'Semester', sections: 'Section' };
 const nameOf = (l) => l.metadata?.name || l.metadata?.title || l.metadata?.label || '';
 // Everything in the details except the name, as "key: value" text instead of raw JSON.
 const detail = (l) => Object.entries(l.metadata ?? {}).filter(([k, v]) => !['name', 'title', 'label'].includes(k) && v !== null && v !== '').map(([k, v]) => `${k.replace(/([A-Z])/g, ' $1').toLowerCase()}: ${v}`).join(', ');

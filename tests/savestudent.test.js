@@ -9,7 +9,7 @@ vi.mock('firebase/firestore', () => ({
 vi.mock('../src/lib/firebase', () => ({ db: {} }));
 vi.mock('../src/lib/tenant', () => ({ tcol: (_, n) => n, tdoc: (_, n, id) => `${n}/${id}` }));
 vi.mock('../src/lib/audit', () => ({ audit: () => 'a1' }));
-vi.mock('../src/lib/data', () => ({ createLogin: spy.createLogin, list: async () => [], openFilter: async () => () => true, sendSetPasswordEmail: async () => {} }));
+vi.mock('../src/lib/data', () => ({ createLogin: spy.createLogin, commitLogin: (batch) => batch.commit(), list: async () => [], openFilter: async () => () => true, sendSetPasswordEmail: async () => {} }));
 vi.mock('../src/app/AuthProvider', () => ({ useCtx: () => ({}) }));
 
 const row = { enrollmentNumber: 'A1', name: 'Asha', email: 'a@x.com', phone: '', admissionDate: '2026-07-01', departmentId: 'd', courseId: 'c', login: true };
@@ -17,10 +17,10 @@ const row = { enrollmentNumber: 'A1', name: 'Asha', email: 'a@x.com', phone: '',
 it('a bad academic year is refused before any login account is created', async () => {
   const { saveStudent } = await import('../src/features/students/Students.jsx');
   for (const academicYear of ['', '2026-27', '2029-2025']) {
-    await expect(saveStudent({ iid: 'i', uid: 'u' }, { ...row, academicYear }, {})).rejects.toThrow('Academic year');
+    await expect(saveStudent({ iid: 'i', uid: 'u' }, { ...row, academicYear })).rejects.toThrow('Academic year');
   }
   expect(spy.createLogin).not.toHaveBeenCalled();
-  await saveStudent({ iid: 'i', uid: 'u' }, { ...row, academicYear: '2026 - 2030' }, {});
+  await saveStudent({ iid: 'i', uid: 'u' }, { ...row, academicYear: '2026 - 2030' });
   expect(spy.createLogin).toHaveBeenCalledOnce();
   expect(spy.commit).toHaveBeenCalledOnce();
 });

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { query, where } from 'firebase/firestore';
 import { useCtx } from '../../app/AuthProvider';
 import { ROLES, tcol } from '../../lib/tenant';
-import { applyChanges, classAlerts, currentEnrollment } from '../../lib/calc';
+import { applyChanges, classAlerts, clockMinutes as mins, currentEnrollment } from '../../lib/calc';
 import { list } from '../../lib/data';
 import { stash } from '../../lib/stash';
 import { useToast } from '../../components/ui';
@@ -102,7 +102,6 @@ export function ClassWatcher() {
   return null;
 }
 
-const mins = (hhmm) => { const [h, m] = hhmm.split(':'); return Number(h) * 60 + Number(m); };
 const span = (n) => (n >= 60 ? `${Math.floor(n / 60)} h${n % 60 ? ` ${n % 60} min` : ''}` : `${n} min`);
 
 export default function ClassNow() {

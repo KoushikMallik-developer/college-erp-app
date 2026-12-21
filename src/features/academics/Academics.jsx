@@ -1,12 +1,12 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { doc, orderBy, query, serverTimestamp, where, writeBatch } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { tcol, tdoc } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
-import { assignmentClash, sectionLabels, semesterLabels, semesterNumberClash, taughtIn } from '../../lib/calc';
-import { assertNotTaught, byId, deleteAssignment, enrolledNote, list, openFilter, removeFromTimetable, setSubjectNameOnClasses } from '../../lib/data';
-import { Alert, Badge, Button, Loading, Modal, PageHeader, SearchBox, Select, Table, Tabs, hasText, toOptions, useAction, useAsync, useForm, useConfirm } from '../../components/ui';
+import { assignmentClash, sectionLabels, semesterLabels, semesterNumberClash, taughtIn, timeClash } from '../../lib/calc';
+import { assertNotTaught, byId, chunk, deleteAssignment, enrolledNote, list, openFilter, removeFromTimetable, setSubjectNameOnClasses } from '../../lib/data';
+import { Alert, Badge, Button, Loading, Modal, PageHeader, SearchBox, Select, Switch, Table, Tabs, hasText, toOptions, useAction, useAsync, useForm, useConfirm } from '../../components/ui';
 import CrudPage, { RefFilters } from './CrudPage';
 import AddSections from './AddSections';
 import ImportSubjects from './ImportSubjects';
@@ -124,18 +124,20 @@ function Assignments() {
   const [mode, setMode] = useState(null); // { replace?: assignment }
   const [q, setQ] = useState('');
   const [filters, setFilters] = useState({});
+  const [ended, setEnded] = useState(false); // ended assignments pile up every year, so they are read only when asked for
   const { data, loading, error, reload } = useAsync(async () => {
     const [open, assignments, faculty, subjects, sections] = await Promise.all([
       openFilter(iid),
-      list(query(tcol(iid, 'teachingAssignments'), orderBy('createdAt', 'desc'))),
+      list(ended ? query(tcol(iid, 'teachingAssignments'), orderBy('createdAt', 'desc')) : query(tcol(iid, 'teachingAssignments'), where('active', '==', true))),
       list(tcol(iid, 'faculty')),
       list(tcol(iid, 'subjects')),
       list(tcol(iid, 'sections')),
     ]);
     const { courses, departments, semesters } = open;
     const active = faculty.filter((f) => f.status === 'ACTIVE').sort((x, y) => x.name.localeCompare(y.name));
+    assignments.sort((x, y) => (y.createdAt?.toMillis?.() ?? 0) - (x.createdAt?.toMillis?.() ?? 0));
     return { open, assignments, faculty: active, F: byId(faculty), subjects, sections, C: byId(courses), D: byId(departments), SM: byId(semesters), S: byId(subjects), SE: byId(sections) };
-  }, [iid]);
+  }, [iid, ended]);
   const action = useAction();
   const confirm = useConfirm();
 
@@ -196,6 +198,7 @@ function Assignments() {
         <Button variant="primary" onClick={() => setMode({})}>Assign a teacher</Button>
         <RefFilters fields={fields} lookups={lookups} filters={filters} setFilters={setFilters} />
         <SearchBox value={q} onChange={setQ} />
+        <Switch label="Show ended" checked={ended} onChange={setEnded} />
       </div>
       <Table
         filter={false}
@@ -232,6 +235,7 @@ function AssignForm({ data, replace, onClose }) {
     facultyId: '', subjectId: replace?.subjectId ?? '', sectionId: replace?.sectionId ?? '',
   });
   const { busy, error, run } = useAction();
+  const replaced = useRef(false); // once the first save went through, closing must refresh the list even if later periods failed
   const F = byId(data.faculty);
   const teacherName = (a) => data.F[a.facultyId]?.name ?? a.facultyName;
   // Several courses can have a subject with the same name, so say which course, code and semester each one is.
@@ -254,8 +258,30 @@ function AssignForm({ data, replace, onClose }) {
       const section = data.SE[values.sectionId];
       const faculty = F[values.facultyId];
       const subject = data.S[values.subjectId];
+      // Checked before anything is written: the periods move in several saves.
+      let moving = [];
+      if (replace) {
+        const slotsWhere = (field, value) => list(query(tcol(iid, 'timetableSlots'), where(field, '==', value)));
+        const [ours, theirs] = await Promise.all([slotsWhere('assignmentId', replace.id), slotsWhere('facultyId', faculty.id)]);
+        if (ours.some((s) => theirs.some((t) => t.dayOfWeek === s.dayOfWeek && (t.period === s.period || timeClash(t, s))))) {
+          throw new Error('The new teacher is already booked in one of the timetable periods of this class. Change that slot first.');
+        }
+        moving = ours;
+      }
       const batch = writeBatch(db);
       const ref = doc(tcol(iid, 'teachingAssignments'));
+      // Move a timetable slot to the new teacher: swap the faculty lock and re-point the slot.
+      const move = (into, slots) => slots.forEach((s) => {
+        into.delete(tdoc(iid, 'timetableLocks', `faculty_${s.facultyId}_${s.dayOfWeek}_${s.period}`));
+        into.set(tdoc(iid, 'timetableLocks', `faculty_${faculty.id}_${s.dayOfWeek}_${s.period}`), {
+          slotId: s.id, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+        });
+        into.update(tdoc(iid, 'timetableSlots', s.id), {
+          facultyId: faculty.id, facultyName: faculty.name, assignmentId: ref.id, updatedAt: serverTimestamp(),
+        });
+      });
+      // A slot costs three rule lookups and a batch allows about 20, so five at a time.
+      const [first = [], ...rest] = chunk(moving, 5);
       batch.set(ref, {
         facultyId: faculty.id, facultyName: faculty.name, subjectId: subject.id, subjectName: subject.name,
         sectionId: section.id, semesterId: section.semesterId,
@@ -263,17 +289,7 @@ function AssignForm({ data, replace, onClose }) {
       });
       if (replace) {
         batch.update(tdoc(iid, 'teachingAssignments', replace.id), { active: false, endedAt: serverTimestamp(), updatedAt: serverTimestamp() });
-        // Move this class's timetable slots to the new teacher: swap the faculty lock and re-point the slot.
-        const slots = await list(query(tcol(iid, 'timetableSlots'), where('assignmentId', '==', replace.id)));
-        for (const s of slots) {
-          batch.delete(tdoc(iid, 'timetableLocks', `faculty_${s.facultyId}_${s.dayOfWeek}_${s.period}`));
-          batch.set(tdoc(iid, 'timetableLocks', `faculty_${faculty.id}_${s.dayOfWeek}_${s.period}`), {
-            slotId: s.id, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
-          });
-          batch.update(tdoc(iid, 'timetableSlots', s.id), {
-            facultyId: faculty.id, facultyName: faculty.name, assignmentId: ref.id, updatedAt: serverTimestamp(),
-          });
-        }
+        move(batch, first);
       }
       audit(batch, { iid, uid }, replace ? 'ASSIGNMENT_REPLACED' : 'ASSIGNMENT_CREATED', 'teachingAssignments', ref.id, {
         name: `${subject.name} — ${faculty.name}`, replaced: replace?.id ?? null,
@@ -286,12 +302,24 @@ function AssignForm({ data, replace, onClose }) {
         }
         throw err;
       }
+      replaced.current = true;
+      let left = moving.length - first.length;
+      try {
+        for (const part of rest) {
+          const next = writeBatch(db);
+          move(next, part);
+          await next.commit();
+          left -= part.length;
+        }
+      } catch {
+        throw new Error(`The teacher was replaced, but ${left} timetable periods did not move. They show "assignment ended": open each one under Timetable and choose the new teacher.`);
+      }
       onClose(true);
     });
   };
 
   return (
-    <Modal title={replace ? 'Replace teacher' : 'Assign a teacher'} onClose={() => onClose(false)}>
+    <Modal title={replace ? 'Replace teacher' : 'Assign a teacher'} onClose={() => onClose(replaced.current)}>
       <form onSubmit={submit}>
         <Alert kind="error">{error}</Alert>
         {replace && <Alert kind="info">The current teacher loses write access to this class straight away. The new teacher starts with an empty register; earlier attendance stays with the old assignment. This class's timetable slots move to the new teacher.</Alert>}
@@ -302,7 +330,7 @@ function AssignForm({ data, replace, onClose }) {
         </div>
         <div className="row mt-3">
           <Button variant="primary" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save'}</Button>
-          <Button onClick={() => onClose(false)}>Cancel</Button>
+          <Button onClick={() => onClose(replaced.current)}>Cancel</Button>
         </div>
       </form>
     </Modal>

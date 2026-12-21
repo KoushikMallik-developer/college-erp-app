@@ -32,6 +32,7 @@ const api = {
     accounts.set(email, { uid, password });
     return { user: { uid, email } };
   }),
+  deleteUser: vi.fn(async (user) => { accounts.delete(user.email); }),
   signOut: vi.fn(async (auth) => { if (auth?.secondary) return; current = null; emit(); }),
   sendPasswordResetEmail: vi.fn(async () => {}),
   updatePassword: vi.fn(async () => {}),
@@ -40,7 +41,7 @@ const api = {
 
 export const {
   initializeAuth, connectAuthEmulator, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword,
-  signOut, sendPasswordResetEmail, updatePassword, reauthenticateWithCredential,
+  deleteUser, signOut, sendPasswordResetEmail, updatePassword, reauthenticateWithCredential,
 } = api;
 export const EmailAuthProvider = { credential: (email, password) => ({ email, password }) };
 export const indexedDBLocalPersistence = 'indexedDB';

@@ -1,6 +1,6 @@
 # Testing
 
-Last updated: 2026-12-20. On this date: 450 unit and screen tests and 107 rules tests passed. Every test is listed in [test-catalogue.md](test-catalogue.md).
+Last updated: 2026-12-20. On this date: 462 unit and screen tests and 108 rules tests passed. Every test is listed in [test-catalogue.md](test-catalogue.md).
 
 ## Run
 
@@ -16,7 +16,7 @@ If the rules run says the port is taken, a Java emulator from an earlier run is 
 
 ## Coverage
 
-`npm test` fails when any of lines, statements, functions or branches of `src/` drops under **95%** (set in `vite.config.js`). Measured on 2026-12-20: lines and statements 99.97%, functions 99.07%, branches 95.42%. Branches have little room: new `if`, `?:`, `&&` or `??` paths need tests. The report is printed, and `coverage/index.html` shows each uncovered line.
+`npm test` fails when any of lines, statements, functions or branches of `src/` drops under **95%** (set in `vite.config.js`). Measured on 2026-12-20: lines and statements 99.97%, functions 99.07%, branches 95.45%. Branches have little room: new `if`, `?:`, `&&` or `??` paths need tests. The report is printed, and `coverage/index.html` shows each uncovered line.
 
 Do not lower a threshold or exclude a file to get a green run. Coverage shows that code ran, not that it was checked: assert on what is saved and what is shown.
 

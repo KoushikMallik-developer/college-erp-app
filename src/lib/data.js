@@ -1,5 +1,5 @@
 import { collection, getCountFromServer, getDoc, getDocs, limit, query, runTransaction, serverTimestamp, where, writeBatch } from 'firebase/firestore';
-import { createUserWithEmailAndPassword, sendPasswordResetEmail, signOut } from 'firebase/auth';
+import { createUserWithEmailAndPassword, deleteUser, sendPasswordResetEmail, signOut } from 'firebase/auth';
 import { auth, db, secondaryAuth } from './firebase';
 import { isOpen, sectionLabels, semesterLabels, slotLocks } from './calc';
 import { tcol, tdoc } from './tenant';
@@ -35,8 +35,9 @@ export async function assertNotTaught(iid, collectionName, id, name) {
 }
 // The same section name exists in every semester, so each class also says which semester its section is in.
 // openOnly drops classes under anything inactive. Reads only what the classes point at: students open these screens too.
+export const loadByIds = async (iid, name, ids) => byId(await Promise.all([...new Set(ids.filter(Boolean))].map(async (id) => ({ id, ...(await getDoc(tdoc(iid, name, id))).data() }))));
 export async function namedClasses(iid, classes, openOnly) {
-  const load = async (name, ids) => byId(await Promise.all([...new Set(ids.filter(Boolean))].map(async (id) => ({ id, ...(await getDoc(tdoc(iid, name, id))).data() }))));
+  const load = (name, ids) => loadByIds(iid, name, ids);
   const sections = await load('sections', classes.map((c) => c.sectionId));
   const semesters = await load('semesters', [...classes, ...Object.values(sections)].map((x) => x.semesterId));
   const courses = await load('courses', Object.values(semesters).map((s) => s.courseId));
@@ -178,11 +179,30 @@ export async function deleteAssignment(iid, id, today, log) {
 
 // Creates the Auth account with a random password nobody sees; the person sets their own
 // through the reset email. Runs on a second app instance so the admin stays signed in.
-export async function createAuthUser(email, password = crypto.randomUUID() + crypto.randomUUID()) {
+// Logins made here whose records are not saved yet, by email: a retry reuses one instead of being told the email is taken.
+const unsaved = new Map();
+// A typed password is reused only with the same password: a different one must not silently keep the old login's.
+export async function createAuthUser(email, password) {
+  const kept = unsaved.get(email);
+  if (kept && (!password || password === kept.password)) return kept.user.uid;
   const secondary = secondaryAuth();
-  const cred = await createUserWithEmailAndPassword(secondary, email, password);
+  const chosen = password ?? crypto.randomUUID() + crypto.randomUUID();
+  const cred = await createUserWithEmailAndPassword(secondary, email, chosen);
   await signOut(secondary);
+  unsaved.set(email, { user: cred.user, password: chosen });
   return cred.user.uid;
+}
+
+// Saves the records that go with a new login. If that fails, the login is removed too, or the email could never be used.
+export async function commitLogin(batch, email) {
+  try {
+    await batch.commit();
+  } catch (err) {
+    const user = unsaved.get(email)?.user;
+    if (user && await deleteUser(user).then(() => true, () => false)) unsaved.delete(email);
+    throw err;
+  }
+  unsaved.delete(email);
 }
 
 // A deleted person's login cannot be removed from the browser, only blocked, so adding the same email again takes it over.

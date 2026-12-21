@@ -14,12 +14,15 @@ const upperFirst = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 // and the enrollment key (stored in capitals) with the text in capitals. Five results are shown per kind.
 // Inactive people are left out unless `all` (fees: someone who left may still owe).
 // Firestore only matches the start of a value, so a surname or a middle word needs every person read once.
-// shortcut: all students and faculty, remembered for 10 minutes; needs a search index when a college has a few thousand people.
+// That full read happens only when the start-of-name search finds no student (or fewer than five staff), and is remembered for 10 minutes.
+// While it is remembered it is used for every search, so a surname still finds people when other names start with it.
+// shortcut: all students and faculty are read for such a search; needs a search index when a college has a few thousand people.
 const read = new Map();
+const remembered = (iid, name) => { const hit = read.get(`${iid}/${name}`); return !!hit && Date.now() - hit.at < 10 * 60_000; };
 function everyone(iid, name) {
   const key = `${iid}/${name}`;
   let hit = read.get(key);
-  if (!hit || Date.now() - hit.at >= 10 * 60_000) {
+  if (!remembered(iid, name)) {
     hit = { at: Date.now(), rows: list(tcol(iid, name)) };
     read.set(key, hit);
     hit.rows.catch(() => read.delete(key));
@@ -35,12 +38,10 @@ export async function searchPeople(iid, text, all = false) {
   const variants = [...new Set([q, upperFirst(q)])];
   const within = (rows) => rows.filter((r) => r.name?.toLowerCase().includes(q.toLowerCase()));
   // The prefix searches stay: they find someone added in the last few minutes.
-  const [studentsByName, studentsByNumber, faculty, students, staff] = await Promise.all([
+  const [studentsByName, studentsByNumber, faculty] = await Promise.all([
     Promise.all(variants.map((v) => byPrefix('students', 'name', v))),
     byPrefix('students', 'enrollmentKey', q.toUpperCase()),
     Promise.all(variants.map((v) => byPrefix('faculty', 'name', v))),
-    everyone(iid, 'students').then(within),
-    everyone(iid, 'faculty').then(within),
   ]);
   // Fresh rows come first and win: the remembered copy may still have an old name or status.
   const unique = (rows) => {
@@ -48,6 +49,11 @@ export async function searchPeople(iid, text, all = false) {
     for (const r of rows.flat()) if (!seen.has(r.id)) seen.set(r.id, r);
     return [...seen.values()].filter((r) => all || r.status !== 'INACTIVE').slice(0, 5);
   };
+  const startsStudents = unique([...studentsByName, studentsByNumber]), startsFaculty = unique(faculty);
+  const [students, staff] = await Promise.all([
+    startsStudents.length === 0 || remembered(iid, 'students') ? everyone(iid, 'students').then(within) : [],
+    startsFaculty.length < 5 ? everyone(iid, 'faculty').then(within) : [],
+  ]);
   return {
     students: unique([...studentsByName, studentsByNumber, students]),
     faculty: unique([...faculty, staff]),

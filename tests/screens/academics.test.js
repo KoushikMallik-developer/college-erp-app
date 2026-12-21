@@ -401,6 +401,8 @@ describe('teaching assignments', () => {
     await confirm('End assignment');
     expect(db.read(c('teachingAssignments/a2')).active).toBe(false);
     expect(db.read(c('timetableSlots/t2'))).toBeUndefined();
+    expect(text()).not.toContain('Replaced / ended');
+    await click(document.querySelector('[role=switch]')); // ended assignments are read only on request
     await click('Delete', row('Physics'));
     await confirm('Delete');
     expect(db.read(c('teachingAssignments/a2'))).toBeUndefined();
@@ -410,6 +412,7 @@ describe('teaching assignments', () => {
   it('keeps an ended assignment that has records', async () => {
     db.seed({ [c('teachingAssignments/a1')]: { facultyId: 'f1', facultyName: 'Meera Rao', subjectId: 'sub1', sectionId: 'sec1', semesterId: 'sem1', active: false, createdAt: db.Timestamp.now(), endedAt: db.Timestamp.now() } });
     await open('Teaching assignments');
+    await click(document.querySelector('[role=switch]')); // ended assignments are read only on request
     await click('Delete', row('Algebra'));
     await confirm('Delete');
     expect(text()).toContain('This assignment has attendance, so it cannot be deleted.');

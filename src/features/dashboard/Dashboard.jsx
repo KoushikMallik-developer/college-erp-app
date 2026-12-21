@@ -4,8 +4,8 @@ import { doc, getAggregateFromServer, getCountFromServer, getDoc, limit, orderBy
 import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { tcol, isAdminRole, ROLES } from '../../lib/tenant';
-import { dayBefore, isOpen, MIN_ATTENDANCE, attendanceAdvice, attendanceBySubject, attendanceStreak, percent } from '../../lib/calc';
-import { byId, list } from '../../lib/data';
+import { addDays, isOpen, MIN_ATTENDANCE, attendanceAdvice, attendanceBySubject, attendanceStreak, percent } from '../../lib/calc';
+import { list, loadByIds } from '../../lib/data';
 import { describeAction } from '../../lib/audit';
 import { Alert, Badge, Loading, PageHeader, useAsync, agendaDate, agendaList } from '../../components/ui';
 import { Bars, Mascot, Ring, greeting } from '../../components/widgets';
@@ -20,7 +20,7 @@ const count = async (q) => (await getCountFromServer(q)).data().count;
 function AdminOverview() {
   const { iid, today, has } = useCtx();
   const { data, loading, error } = useAsync(async () => {
-    const days = Array.from({ length: 7 }, (_, i) => dayBefore(today(), 6 - i));
+    const days = Array.from({ length: 7 }, (_, i) => addDays(today(), i - 6));
     const [bars, leave, grievance, drafts] = await Promise.all([
       Promise.all((has('attendance') ? days : []).map(async (date) => {
         const t = (await getAggregateFromServer(query(tcol(iid, 'classSessions'), where('date', '==', date)), { present: sum('presentCount'), absent: sum('absentCount') })).data();
@@ -147,7 +147,7 @@ function StudentHome() {
     const subjectBars = Object.entries(by).map(([id, x]) => ({ key: id, label: names[id] ?? id, pct: x.percent }));
     // Record keys are dYYYYMMDD_period: count every subject's marks that fall on each of the last 7 days.
     const dayBars = Array.from({ length: 7 }, (_, i) => {
-      const date = dayBefore(today(), 6 - i), tag = `d${date.replaceAll('-', '')}_`;
+      const date = addDays(today(), i - 6), tag = `d${date.replaceAll('-', '')}_`;
       const marks = docs.flatMap((d) => Object.entries(d.records ?? {}).filter(([k]) => k.startsWith(tag)).map(([, v]) => v));
       return { key: date, pct: percent(marks.filter((v) => v === 'PRESENT').length, marks.filter((v) => v === 'ABSENT').length), label: new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short' }), now: date === today(), title: `${date}: ${marks.length ? `${marks.length} classes` : 'no classes'}` };
     });
@@ -213,20 +213,24 @@ const ROW = 'flex items-center justify-between gap-3 border-t border-line py-2.5
 function FacultySummary() {
   const { iid, profile, today, has } = useCtx();
   const { data, loading, error } = useAsync(async () => {
-    const from = dayBefore(today(), 6);
+    const from = addDays(today(), -6);
     const month = `${today().slice(0, 7)}-01`;
-    const [assigned, sections, courses, departments, semesters, mine, requests, sessions] = await Promise.all([
-      list(query(tcol(iid, 'teachingAssignments'), where('facultyId', '==', profile.facultyId), where('active', '==', true))),
-      list(tcol(iid, 'sections')),
-      list(tcol(iid, 'courses')),
-      list(tcol(iid, 'departments')),
-      list(tcol(iid, 'semesters')),
+    // Read only the sections, semesters, courses and departments this teacher's classes point at, not every one in the college.
+    const names = async () => {
+      const assigned = await list(query(tcol(iid, 'teachingAssignments'), where('facultyId', '==', profile.facultyId), where('active', '==', true)));
+      const S = await loadByIds(iid, 'sections', assigned.map((a) => a.sectionId));
+      const M = await loadByIds(iid, 'semesters', [...assigned, ...Object.values(S)].map((x) => x.semesterId));
+      const C = await loadByIds(iid, 'courses', [...Object.values(S), ...Object.values(M)].map((x) => x.courseId));
+      const D = await loadByIds(iid, 'departments', [...Object.values(S), ...Object.values(M), ...Object.values(C)].map((x) => x.departmentId));
+      return { assigned, S, M, C, D };
+    };
+    const [{ assigned, S, M, C, D }, mine, requests, sessions] = await Promise.all([
+      names(),
       has('attendance') ? list(query(tcol(iid, 'facultyAttendance'), where('facultyId', '==', profile.facultyId))).catch(() => []) : [],
       has('requests') ? list(query(tcol(iid, 'requests'), where('facultyId', '==', profile.facultyId))).catch(() => []) : [],
       // The chart is optional: if it cannot load (for example its index is still building) the rest still shows.
       has('attendance') ? list(query(tcol(iid, 'classSessions'), where('facultyId', '==', profile.facultyId), where('date', '>=', from))).catch((e) => e) : [],
     ]);
-    const S = byId(sections), C = byId(courses), D = byId(departments), M = byId(semesters);
     const refs = { departments: D, courses: C, semesters: M };
     const classes = assigned.filter((a) => isOpen(a, refs)).map((a) => {
       const s = S[a.sectionId];
@@ -240,7 +244,7 @@ function FacultySummary() {
     const base = { classes, attendance: { present: count('PRESENT'), absent: count('ABSENT'), leave: count('LEAVE'), marked: marks.length }, leaves };
     if (sessions instanceof Error) return { ...base, chartError: sessions.message };
     const bars = Array.from({ length: 7 }, (_, i) => {
-      const date = dayBefore(today(), 6 - i);
+      const date = addDays(today(), i - 6);
       const day = sessions.filter((s) => s.date === date);
       return { date, pct: percent(day.reduce((n, s) => n + s.presentCount, 0), day.reduce((n, s) => n + s.absentCount, 0)), registers: day.length };
     });

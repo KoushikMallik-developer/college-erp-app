@@ -48,6 +48,16 @@ describe('sign-in', () => {
   });
 });
 
+describe('a dropped network', () => {
+  it('does not sign the person out', async () => {
+    db.failOn({ op: 'get', path: /^users\//, code: 'unavailable', message: 'offline' });
+    await app('admin', '/login');
+    expect(text()).toContain('Could not reach the server');
+    expect(auth.signOut).not.toHaveBeenCalled();
+    expect([...document.querySelectorAll('button')].some((b) => b.textContent === 'Try again')).toBe(true);
+  });
+});
+
 describe('each role gets its own menu', () => {
   it.each([
     ['admin', ['Dashboard', 'Students', 'Faculty', 'Academics', 'Users & audit', 'College settings']],

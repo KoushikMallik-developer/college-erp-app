@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import { collection, doc, getDoc, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
+import { collection, doc, getDoc, query, serverTimestamp, where, writeBatch } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { tcol, tdoc } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
-import { academicYear, semesterLabels } from '../../lib/calc';
-import { byId, createLogin, list, openFilter, sendSetPasswordEmail } from '../../lib/data';
+import { academicYear, semesterLabels, underParent } from '../../lib/calc';
+import { byId, commitLogin, createLogin, list, openFilter, sendSetPasswordEmail } from '../../lib/data';
 import { useRemovePerson } from '../../lib/remove';
 import FilePanel from '../../components/FilePanel';
 import ReportCard from './ReportCard';
@@ -64,7 +64,7 @@ function ParentLogin({ s }) {
         institutionId: iid, role: 'PARENT', studentId: s.id, displayName: values.name.trim(), email, active: true, auditId,
         createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
       });
-      await batch.commit();
+      await commitLogin(batch, email);
       await sendSetPasswordEmail(email).catch(() => {});
       set({ name: '', email: '' });
       parents.reload();
@@ -168,7 +168,7 @@ function GiveLogin({ s, onClose }) {
         institutionId: iid, role: 'STUDENT', displayName: s.name, email, studentId: s.id, active: true, auditId,
         createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
       });
-      await batch.commit();
+      await commitLogin(batch, email);
       await sendSetPasswordEmail(email).catch(() => {});
       onClose(true);
     });
@@ -188,9 +188,18 @@ function GiveLogin({ s, onClose }) {
   );
 }
 
+// The departments and courses a student can join.
+export async function joinable(iid) {
+  const open = await openFilter(iid);
+  return { departments: open.departments.filter(open), courses: open.courses.filter(open) };
+}
+
+export const departmentsOf = (refs, courseId) => (refs?.departments ?? []).filter((d) => underParent(d, 'courseId', courseId));
+
 export function EditStudent({ s, onClose }) {
   const { iid, uid } = useCtx();
-  const { values, bind } = useForm({ name: s.name, phone: s.phone ?? '', admissionDate: s.admissionDate ?? '', academicYear: s.academicYear ?? '' });
+  const refs = useAsync(() => joinable(iid), [iid]);
+  const { values, bind, set } = useForm({ name: s.name, phone: s.phone ?? '', admissionDate: s.admissionDate ?? '', academicYear: s.academicYear ?? '', courseId: s.courseId ?? '', departmentId: s.departmentId ?? '' });
   const { busy, error, run } = useAction();
   const save = (e) => {
     e.preventDefault();
@@ -198,16 +207,25 @@ export function EditStudent({ s, onClose }) {
       const name = values.name.trim();
       const years = academicYear(values.academicYear);
       if (values.academicYear.trim() && !years) throw new Error('Academic year must look like 2025-2029.'); // blank is allowed for students added before it existed
+      const { courseId, departmentId, ...rest } = values;
+      if (courseId && courseId !== s.courseId && !departmentId) throw new Error('Choose a department for the new course.');
+      // A blank place keeps what the student has (their course or department may be closed and so not offered).
+      const place = courseId && departmentId ? { courseId, departmentId } : {};
       const batch = writeBatch(db);
-      batch.update(tdoc(iid, 'students', s.id), { ...values, name, academicYear: years, updatedAt: serverTimestamp() });
+      batch.update(tdoc(iid, 'students', s.id), { ...rest, ...place, name, academicYear: years, updatedAt: serverTimestamp() });
       const renamed = name !== s.name;
-      const auditId = audit(batch, { iid, uid }, renamed ? 'STUDENT_RENAMED' : 'STUDENT_UPDATED', 'students', s.id, { name, ...(renamed && { old: s.name }) });
-      if (renamed) {
-        // Class lists and the login keep their own copy of the name.
+      const moved = !!(s.courseId && place.courseId && place.courseId !== s.courseId);
+      const auditId = audit(batch, { iid, uid }, renamed ? 'STUDENT_RENAMED' : 'STUDENT_UPDATED', 'students', s.id, {
+        name, ...(renamed && { old: s.name }), ...(moved && { oldCourseId: s.courseId, courseId: place.courseId }),
+      });
+      if (renamed || moved) {
+        // Class lists keep their own copy of the name. A class of the old course must not keep listing a student who left it.
         const enrollments = await list(query(tcol(iid, 'enrollments'), where('studentId', '==', s.id)));
-        enrollments.forEach((en) => batch.update(tdoc(iid, 'enrollments', en.id), { studentName: name, updatedAt: serverTimestamp() }));
-        if (s.uid) batch.update(doc(db, 'users', s.uid), { displayName: name, updatedAt: serverTimestamp(), auditId });
+        enrollments.forEach((en) => batch.update(tdoc(iid, 'enrollments', en.id), {
+          ...(renamed && { studentName: name }), ...(moved && en.status === 'ACTIVE' && { status: 'WITHDRAWN' }), updatedAt: serverTimestamp(),
+        }));
       }
+      if (renamed && s.uid) batch.update(doc(db, 'users', s.uid), { displayName: name, updatedAt: serverTimestamp(), auditId });
       await batch.commit();
       onClose(true);
     });
@@ -221,6 +239,8 @@ export function EditStudent({ s, onClose }) {
           <Input label="Phone" type="tel" {...bind('phone')} />
           <Input label="Admission date" type="date" {...bind('admissionDate')} />
           <Input label="Academic year" required={false} hint="e.g. 2025-2029" {...bind('academicYear')} />
+          <Select label="Course" options={toOptions(refs.data?.courses ?? [])} value={values.courseId} onChange={(v) => set((x) => ({ ...x, courseId: v, departmentId: '' }))} />
+          <Select label="Department" options={toOptions(departmentsOf(refs.data, values.courseId))} {...bind('departmentId')} />
         </div>
         <p className="muted">The enrollment number and email cannot be changed.</p>
         <div className="row">
@@ -233,7 +253,7 @@ export function EditStudent({ s, onClose }) {
 }
 
 function Enrollments({ s }) {
-  const { iid } = useCtx();
+  const { iid, uid } = useCtx();
   const { data, loading, error, reload } = useAsync(async () => {
     const [open, enrollments, sections] = await Promise.all([
       openFilter(iid),
@@ -251,7 +271,10 @@ function Enrollments({ s }) {
 
   const setStatus = (en, status) =>
     run(async () => {
-      await updateDoc(tdoc(iid, 'enrollments', en.id), { status, updatedAt: serverTimestamp() });
+      const batch = writeBatch(db);
+      audit(batch, { iid, uid }, `ENROLLMENT_${status}`, 'enrollments', en.id, { name: s.name });
+      batch.update(tdoc(iid, 'enrollments', en.id), { status, updatedAt: serverTimestamp() });
+      await batch.commit();
       reload();
     });
 
@@ -274,7 +297,9 @@ function Enrollments({ s }) {
         )}
       />
       <div className="row" style={{ marginTop: 16 }}>
-        <Button variant="primary" onClick={() => setEnrolling(true)}>Enroll / change section</Button>
+        {s.status === 'ACTIVE'
+          ? <Button variant="primary" onClick={() => setEnrolling(true)}>Enroll / change section</Button>
+          : <p className="muted">Reactivate this student to enroll them.</p>}
       </div>
       {confirm.dialog}
       {enrolling && <EnrollModal s={s} data={data} onClose={(saved) => { setEnrolling(false); if (saved) reload(); }} />}
@@ -283,7 +308,9 @@ function Enrollments({ s }) {
 }
 
 function EnrollModal({ s, data, onClose }) {
-  const { iid } = useCtx();
+  const { iid, uid } = useCtx();
+  // Only the student's own course and department. A record from before either field fits any.
+  const semesters = data.semesters.filter((x) => data.open(x) && underParent(x, 'courseId', s.courseId) && underParent(x, 'departmentId', s.departmentId));
   const { values, bind, set } = useForm({ semesterId: '', sectionId: '' });
   const { busy, error, run } = useAction();
   const submit = (ev) => {
@@ -291,11 +318,15 @@ function EnrollModal({ s, data, onClose }) {
     run(async () => {
       const section = data.SE[values.sectionId];
       // ID = studentId_semesterId: one enrollment per period, and rules can find it with one lookup.
-      await setDoc(tdoc(iid, 'enrollments', `${s.id}_${section.semesterId}`), {
+      const id = `${s.id}_${section.semesterId}`;
+      const batch = writeBatch(db);
+      audit(batch, { iid, uid }, 'STUDENT_ENROLLED', 'enrollments', id, { name: s.name });
+      batch.set(tdoc(iid, 'enrollments', id), {
         studentId: s.id, studentName: s.name, enrollmentNumber: s.enrollmentNumber, courseId: section.courseId,
         semesterId: section.semesterId, sectionId: section.id,
         status: 'ACTIVE', enrolledAt: serverTimestamp(), updatedAt: serverTimestamp(),
       });
+      await batch.commit();
       onClose(true);
     });
   };
@@ -304,7 +335,7 @@ function EnrollModal({ s, data, onClose }) {
       <form onSubmit={submit}>
         <Alert kind="error">{error}</Alert>
         <div className="form-grid">
-          <Select label="Semester" required options={toOptions(data.semesters.filter(data.open), 'label')} value={values.semesterId}
+          <Select label="Semester" required options={toOptions(semesters, 'label')} value={values.semesterId}
             onChange={(v) => set((st) => ({ ...st, semesterId: v, sectionId: '' }))} />
           <Select label="Section" required options={toOptions(data.sections.filter((x) => x.semesterId === values.semesterId && data.open(x)))} {...bind('sectionId')} />
         </div>

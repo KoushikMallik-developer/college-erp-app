@@ -367,6 +367,11 @@ describe('marks and results', () => {
     await assertFails(setDoc(markRef(as('fac1'), 'es1_s2'), marks({ studentId: 's2', marks: 101 })));
   });
 
+  it('a new marks record needs a student enrolled in that class', async () => {
+    await assertFails(setDoc(markRef(as('fac1'), 'es1_s2'), marks({ studentId: 's2' })));
+    await assertFails(setDoc(markRef(as('fac1'), 'es1_nobody'), marks({ studentId: 'nobody' })));
+  });
+
   it('another section\'s teacher cannot write or overwrite marks', async () => {
     await assertFails(setDoc(markRef(as('fac2')), marks({ enteredBy: 'fac2' })));
     await env.withSecurityRulesDisabled((ctx) => setDoc(markRef(ctx.firestore()), marks()));
@@ -616,13 +621,21 @@ describe('admin clean-up, locks after publish, and the rest of the rules', () =>
     await assertFails(updateDoc(doc(as('ca1'), ...P('c1')), { name: 'Nope' }));
   });
 
-  it('a 60-student marks batch and a 450-result publish chunk fit the lookup limits', async () => {
+  it('a 12-student marks batch, 60 mark corrections and a 450-result publish chunk fit the lookup limits', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      for (let i = 0; i < 12; i++) await setDoc(doc(db, ...P('c1', 'enrollments', `t${i}_sem1`)), { studentId: `t${i}`, sectionId: 'sec1', semesterId: 'sem1', status: 'ACTIVE' });
+      for (let i = 100; i < 160; i++) await setDoc(doc(db, ...P('c1', 'studentMarks', `es1_t${i}`)), { ...marksDoc, sectionId: 'sec1', studentId: `t${i}` });
+    });
     const f = as('fac1');
     const b = writeBatch(f);
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 12; i++) {
       b.set(doc(f, ...P('c1', 'studentMarks', `es1_t${i}`)), { ...marksDoc, sectionId: 'sec1', studentId: `t${i}` });
     }
     await assertSucceeds(b.commit());
+    const fixes = writeBatch(f);
+    for (let i = 100; i < 160; i++) fixes.update(doc(f, ...P('c1', 'studentMarks', `es1_t${i}`)), { marks: 6 });
+    await assertSucceeds(fixes.commit());
 
     const a = as('ca1');
     const r = writeBatch(a);
@@ -1214,6 +1227,10 @@ describe('assignments and submissions', () => {
     await assertFails(setDoc(sref('stu1', 'tX_s1'), sub({ taskId: 'tX' }))); // no such task
     await assertFails(setDoc(sref('par1'), sub())); // a parent only reads
     await assertFails(setDoc(sref('fac1'), sub()));
+  });
+  it('a student withdrawn from the class cannot hand in', async () => {
+    await env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), ...P('c1', 'enrollments', 's1_sem1')), { status: 'WITHDRAWN' }));
+    await assertFails(setDoc(sref('stu1'), sub()));
   });
   it('the owner teacher and an admin read hand-ins; another teacher and another student do not', async () => {
     await assertSucceeds(setDoc(sref('stu1'), sub()));

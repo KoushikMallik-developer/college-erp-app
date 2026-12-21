@@ -1,6 +1,6 @@
 # Test catalogue
 
-Every test in the repository, by file. All of them passed on 2026-12-20: **450 unit and screen tests** and **107 security rules tests**.
+Every test in the repository, by file. All of them passed on 2026-12-21: **470 unit and screen tests** and **109 security rules tests**.
 
 Do not edit by hand: `npm run docs:tests` rebuilds this file. Run it when you add, rename or remove tests. How to run and write tests: [testing.md](testing.md).
 
@@ -41,7 +41,7 @@ The business rules on missing, blank and odd input: old records without newer fi
 - plans nothing for a course with no length, and names a department without a code by its name
 - imports a subject for a course with no length, and rejects blank numbers
 
-### [tests/calc.test.js](../tests/calc.test.js) — 60
+### [tests/calc.test.js](../tests/calc.test.js) — 62
 
 
 **attendance**
@@ -172,6 +172,11 @@ The business rules on missing, blank and odd input: old records without newer fi
 - the timetable shows names as they are today, and says when nobody takes a class
 - pressing the chosen faculty status again takes it back, and clears a saved mark
 - the same subject entered twice is one, but a lab with its own code is not
+
+**who and when**
+
+- finds periods that overlap by the clock
+- shows a parent what students see
 
 ### [tests/classnow.test.js](../tests/classnow.test.js) — 2
 
@@ -584,7 +589,7 @@ Exams: creating, papers, publishing and unpublishing, marks entry, a student's r
 - is told when nothing is published, and when a read fails
 - shows failed reads
 
-### [tests/screens/office.test.js](../tests/screens/office.test.js) — 18
+### [tests/screens/office.test.js](../tests/screens/office.test.js) — 19
 
 Fees, leave requests and concerns, and homework assignments, for each role that uses them.
 
@@ -592,6 +597,7 @@ Fees, leave requests and concerns, and homework assignments, for each role that 
 **fees**
 
 - records charges and payments that keep a running balance
+- saving again after a failed save makes one entry, not two
 - lists who owes money and exports it
 - shows failed reads instead of crashing
 - shows a failed read of who owes fees
@@ -740,7 +746,48 @@ Promoting a class, the app entry point, crash reporting, Firebase start-up, pagi
 - connects to the emulators, once for the second app too
 - shows the landing page with a contact address and to someone already signed in
 
-### [tests/screens/shell.test.js](../tests/screens/shell.test.js) — 33
+### [tests/screens/safety.test.js](../tests/screens/safety.test.js) — 15
+
+Cases found by a code audit: logins that must not be shared or left behind, exports of every row, double bookings by clock time, long saves split into small ones, and history that must be written.
+
+
+**logins**
+
+- never gives two CSV rows with one email the same account
+- removes the new account when its records cannot be saved, so the email works again
+- says the college was created when only the email failed
+
+**long lists and long saves**
+
+- exports every student, not only the loaded page
+- moves more periods than one save can hold
+- changes nothing when the new teacher is busy at that time
+- says how many periods stayed behind when a later save fails
+
+**clock time clashes**
+
+- refuses a teacher who is busy at that time under another period number
+
+**generating a week**
+
+- keeps a busy teacher out of a period that overlaps in clock time
+
+**logins kept for a retry**
+
+- reuses the earlier login only for the same password
+
+**editing a student**
+
+- lets an admin correct the course and department
+- withdraws the old class when a student moves to another course
+- asks for a department when only the course was changed
+
+**enrolling**
+
+- offers only the student’s own course and department, and records it
+- is not offered for an inactive student
+
+### [tests/screens/shell.test.js](../tests/screens/shell.test.js) — 34
 
 Sign-in, the app frame each role gets, live refresh, and the things on every page.
 
@@ -755,6 +802,10 @@ Sign-in, the app frame each role gets, live refresh, and the things on every pag
 - refuses an account that cannot be read
 - refuses a parent while parent access is off
 - refuses a librarian while the library is off
+
+**a dropped network**
+
+- does not sign the person out
 
 **each role gets its own menu**
 
@@ -793,13 +844,15 @@ Sign-in, the app frame each role gets, live refresh, and the things on every pag
 - opens from the keyboard, and reports a failed search
 - offers only pages to a student
 
-### [tests/search.test.js](../tests/search.test.js) — 3
+### [tests/search.test.js](../tests/search.test.js) — 4
 
 The prefix queries find nothing here, so only the read of everyone can.
 
 - a surname in the middle of a name is found
 - a fresh result wins over the remembered copy, so a deactivated student drops out
 - an old audit entry names the teacher, not their id
+- does not read all students when the start of the name already gives %i hit(s)
+- once everyone is remembered, a surname also finds people whose name does not start with it
 
 ### [tests/semesters.test.js](../tests/semesters.test.js) — 10
 
@@ -848,7 +901,7 @@ The prefix queries find nothing here, so only the read of everyone can.
 
 ## Security rules tests (`npm run test:rules`)
 
-### [tests/rules/rules.test.js](../tests/rules/rules.test.js) — 107
+### [tests/rules/rules.test.js](../tests/rules/rules.test.js) — 109
 
 Needs the Firestore emulator: npm run test:rules
 
@@ -902,6 +955,7 @@ Needs the Firestore emulator: npm run test:rules
 **marks and results**
 
 - the assigned teacher enters marks within range
+- a new marks record needs a student enrolled in that class
 - another section's teacher cannot write or overwrite marks
 - cannot use a draft exam id to write into a published exam
 - marks are locked once the exam is published
@@ -940,7 +994,7 @@ Needs the Firestore emulator: npm run test:rules
 - class sessions: only the assigned teacher, with the right id
 - faculty attendance: admins write with the right id and status; faculty cannot
 - college settings: only the super admin, only the allowed fields
-- a 60-student marks batch and a 450-result publish chunk fit the lookup limits
+- a 12-student marks batch, 60 mark corrections and a 450-result publish chunk fit the lookup limits
 - replacing a teacher moves the timetable slots, and fails if the new teacher is already booked
 - a faculty rename can update names on slots (a few at a time), assignments, and the login
 - a student rename updates enrollments and the login; deactivation withdraws enrollments
@@ -1021,6 +1075,7 @@ Needs the Firestore emulator: npm run test:rules
 - rejects a task with an empty title or a link that is not https
 - a task is never edited, even by its owner; only the owner or an admin deletes it
 - a student hands in once under their own id with an https link; others cannot
+- a student withdrawn from the class cannot hand in
 - the owner teacher and an admin read hand-ins; another teacher and another student do not
 
 **deleting a person**

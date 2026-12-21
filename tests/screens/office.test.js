@@ -52,6 +52,19 @@ describe('fees', () => {
     expect(buttons('Add a charge')).toHaveLength(0);
   });
 
+  it('saving again after a failed save makes one entry, not two', async () => {
+    await show(h(Fees));
+    await search('Aarav');
+    await click(/^Aarav Sharma/);
+    await click('Record a payment');
+    await fill('Amount', '200');
+    db.failOn({ op: 'set', path: /\/fees\//, code: 'unavailable', message: 'offline', times: 1 });
+    await submit();
+    expect(text()).toContain('offline');
+    await submit();
+    expect(db.under(c('fees'))).toHaveLength(1);
+  });
+
   it('lists who owes money and exports it', async () => {
     await show(h(Fees));
     await click('Who owes fees');

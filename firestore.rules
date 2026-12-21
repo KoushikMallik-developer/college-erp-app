@@ -464,6 +464,7 @@ service cloud.firestore {
           let task = get(/databases/$(database)/documents/institutions/$(iid)/tasks/$(d.taskId)).data;
           return d.studentId == me().studentId && id == d.taskId + '_' + d.studentId
             && get(/databases/$(database)/documents/institutions/$(iid)/enrollments/$(d.studentId + '_' + task.semesterId)).data.sectionId == task.sectionId
+            && get(/databases/$(database)/documents/institutions/$(iid)/enrollments/$(d.studentId + '_' + task.semesterId)).data.status != 'WITHDRAWN'
             && d.studentName == get(/databases/$(database)/documents/institutions/$(iid)/students/$(me().studentId)).data.name
             && d.url is string && d.url.matches('https://.*') && d.url.size() <= 500
             && d.note is string && d.note.size() <= 500;
@@ -597,6 +598,7 @@ service cloud.firestore {
           && assignment(request.resource.data.assignmentId).subjectId == examSubject().subjectId
           && assignment(request.resource.data.assignmentId).semesterId == exam().semesterId
           && assignment(request.resource.data.assignmentId).sectionId == request.resource.data.sectionId
+          && enrolledIn(request.resource.data.studentId, exam().semesterId, request.resource.data.sectionId)
           && validMarks();
         allow update: if isFaculty(iid)
           && assignment(resource.data.assignmentId).facultyId == me().facultyId

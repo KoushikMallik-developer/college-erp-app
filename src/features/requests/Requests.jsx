@@ -117,20 +117,20 @@ function Inbox() {
   const { iid } = useCtx();
   const [tab, setTab] = useState('PENDING');
   const [open, setOpen] = useState(null);
-  const { data, loading, error, reload } = useAsync(
-    async () => {
-      const rows = await list(query(tcol(iid, 'requests'),
-        ...(tab === 'PENDING' ? [where('status', '==', 'PENDING')] : []), orderBy('createdAt', 'desc'), limit(50)));
-      const named = await withCurrentNames(iid, rows, 'students', 'studentId', 'studentName');
-      return withCurrentNames(iid, named, 'faculty', 'facultyId', 'facultyName');
-    },
-    [iid, tab],
-  );
+  const all = () => query(tcol(iid, 'requests'), ...(tab === 'PENDING' ? [where('status', '==', 'PENDING')] : []), orderBy('createdAt', 'desc'));
+  const read = async (q) => {
+    const named = await withCurrentNames(iid, await list(q), 'students', 'studentId', 'studentName');
+    return withCurrentNames(iid, named, 'faculty', 'facultyId', 'facultyName');
+  };
+  // Every waiting request is listed, or the oldest could never be answered. Answered ones: the newest 50.
+  const { data, loading, error, reload } = useAsync(() => read(tab === 'PENDING' ? all() : query(all(), limit(50))), [iid, tab]);
+  const exporting = useAction();
+  const exportCsv = () => exporting.run(async () => downloadCsv('leave-requests.csv', toCsv([['Student', 'Type', 'Reason', 'Duration', 'Dates', 'Approval', 'Answer', 'Sent'],
+    ...(await read(all())).map((r) => [r.studentName ?? `${r.facultyName} (faculty)`, KIND[r.kind], r.subject, duration(r), dates(r), r.status, r.response ?? '', when(r.createdAt)])])));
   return (
     <>
       <PageHeader title="Leave requests">
-        <Button disabled={!data?.length} onClick={() => downloadCsv('leave-requests.csv', toCsv([['Student', 'Type', 'Reason', 'Duration', 'Dates', 'Approval', 'Answer', 'Sent'],
-          ...data.map((r) => [r.studentName ?? `${r.facultyName} (faculty)`, KIND[r.kind], r.subject, duration(r), dates(r), r.status, r.response ?? '', when(r.createdAt)])]))}>Export CSV</Button>
+        <Button disabled={!data?.length || exporting.busy} onClick={exportCsv}>Export CSV</Button>
       </PageHeader>
       <p className="muted">Applications for leave from college. Approve or reject each one; the person sees your answer. Concerns students raise also arrive here.</p>
       <Tabs value={tab} onChange={setTab} tabs={[{ value: 'PENDING', label: 'Waiting' }, { value: 'ALL', label: 'Everything' }]} />

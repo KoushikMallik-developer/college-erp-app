@@ -5,14 +5,16 @@ import { getDocs, limit, query, startAfter } from 'firebase/firestore';
 export const PAGE = 15;
 
 // Cursor pagination. build() returns the base query (filters + stable ordering).
-export function usePaged(build, deps) {
+// enrich(rows), when given, adds fields (such as current names) to each page as it is fetched.
+export function usePaged(build, deps, enrich) {
   const [state, setState] = useState({ rows: [], last: null, more: false, loading: true, error: null });
 
   const latest = useRef(0); // only the newest first-page request may replace what is on screen
   const fetchPage = useCallback(async (after) => {
     const base = build();
     const snap = await getDocs(after ? query(base, startAfter(after), limit(PAGE)) : query(base, limit(PAGE)));
-    return { rows: snap.docs.map((d) => ({ id: d.id, ...d.data() })), last: snap.docs.at(-1) ?? null, more: snap.size === PAGE };
+    const rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    return { rows: enrich ? await enrich(rows) : rows, last: snap.docs.at(-1) ?? null, more: snap.size === PAGE };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
 

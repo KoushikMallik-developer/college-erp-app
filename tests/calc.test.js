@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dayBefore, splitPromotion, addDays, overdueDays, toCsv, csvEscape, leaveOverlaps, parseCsv, applyChanges, attendanceAdvice, validLink, taskState, feeBalance, feeDebtors, validAmount, docRows, cgpa, DEFAULT_SCALE, gpa, parseGradeScale, scaleOf, classAlerts, classNow, defaultPeriod, periodChoices, academicYear, currentSlots, sameSubject, pickMark, underParent, sameClassGroup, taughtIn, generateTimetable, nowIn, periodTimes, slotLocks, attendanceBySubject, attendanceEntries, attendanceStreak, checkExam, groupByCost, computeResult, classLine, currentEnrollment, isOpen, enrollmentKey, percent, planAttendanceWrites, loginEmail, recordKey, roomKey, todayIn, validTimeZone } from '../src/lib/calc';
+import { addDays, forAudience, timeClash, splitPromotion, addDays, overdueDays, toCsv, csvEscape, leaveOverlaps, parseCsv, applyChanges, attendanceAdvice, validLink, taskState, feeBalance, feeDebtors, validAmount, docRows, cgpa, DEFAULT_SCALE, gpa, parseGradeScale, scaleOf, classAlerts, classNow, defaultPeriod, periodChoices, academicYear, currentSlots, sameSubject, pickMark, underParent, sameClassGroup, taughtIn, generateTimetable, nowIn, periodTimes, slotLocks, attendanceBySubject, attendanceEntries, attendanceStreak, checkExam, groupByCost, computeResult, classLine, currentEnrollment, isOpen, enrollmentKey, percent, planAttendanceWrites, loginEmail, recordKey, roomKey, todayIn, validTimeZone } from '../src/lib/calc';
 
 describe('attendance', () => {
   it('excludes leave from the percentage', () => {
@@ -466,7 +466,7 @@ it('a department is hidden when its course is inactive, and so is everything und
 });
 
 it('the last 7 days start six days back, across a month and a year', () => {
-  expect(dayBefore('2027-01-03', 6)).toBe('2026-12-28');
+  expect(addDays('2027-01-03', -6)).toBe('2026-12-28');
 });
 
 it('a class is promoted only within its own course and department', () => {
@@ -503,4 +503,18 @@ it('the same subject entered twice is one, but a lab with its own code is not', 
   expect(sameSubject({ name: 'Physics', code: 'PH101' }, { name: ' physics', code: 'ph101 ' })).toBe(true);
   expect(sameSubject({ name: 'Physics', code: 'PH101' }, { name: 'Physics', code: 'PH101L' })).toBe(false);
   expect(sameSubject(undefined, { name: 'Physics' })).toBe(false);
+});
+
+describe('who and when', () => {
+  it('finds periods that overlap by the clock', () => {
+    const at = (startTime, endTime, dayOfWeek = 1) => ({ dayOfWeek, startTime, endTime });
+    expect(timeClash(at('10:00', '10:50'), at('10:30', '11:20'))).toBe(true);
+    expect(timeClash(at('10:00', '10:50'), at('10:50', '11:40'))).toBe(false);
+    expect(timeClash(at('10:00', '10:50'), at('10:00', '10:50', 2))).toBe(false);
+    expect(timeClash({ dayOfWeek: 1 }, at('10:00', '10:50'))).toBe(false);
+  });
+  it('shows a parent what students see', () => {
+    const forStudents = { audienceRoles: ['STUDENT'] };
+    expect([forAudience(forStudents, 'PARENT'), forAudience(forStudents, 'FACULTY'), forAudience(forStudents, 'SUPER_ADMIN'), forAudience({}, 'FACULTY')]).toEqual([true, false, true, true]);
+  });
 });

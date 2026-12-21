@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { doc, query, serverTimestamp, where, writeBatch } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
@@ -121,14 +121,14 @@ function AddEntry({ type, student, onClose }) {
   const payment = type === 'PAYMENT';
   const { values, bind } = useForm({ title: payment ? 'Fee payment' : '', amount: '', date: today() });
   const { busy, error, run } = useAction();
+  const ref = useRef(doc(tcol(iid, 'fees'))); // one id per form: saving again after a timeout must not make a second entry
   const submit = (e) => {
     e.preventDefault();
     run(async () => {
       if (!validAmount(values.amount)) throw new Error('Enter an amount greater than zero, with at most two decimals (for example 12000 or 12000.50).');
-      const ref = doc(tcol(iid, 'fees'));
       const batch = writeBatch(db);
-      const auditId = audit(batch, { iid, uid }, payment ? 'FEE_PAYMENT_RECORDED' : 'FEE_CHARGED', 'fees', ref.id, { studentId: student.id, amount: Number(values.amount) });
-      batch.set(ref, { studentId: student.id, studentName: student.name, type, title: values.title.trim(), amount: Number(values.amount), date: values.date, auditId, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+      const auditId = audit(batch, { iid, uid }, payment ? 'FEE_PAYMENT_RECORDED' : 'FEE_CHARGED', 'fees', ref.current.id, { studentId: student.id, amount: Number(values.amount) });
+      batch.set(ref.current, { studentId: student.id, studentName: student.name, type, title: values.title.trim(), amount: Number(values.amount), date: values.date, auditId, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
       await batch.commit();
       onClose(true);
     });

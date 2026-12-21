@@ -1,11 +1,11 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { doc, orderBy, query, serverTimestamp, where, writeBatch } from 'firebase/firestore';
 import { Link } from 'react-router-dom';
 import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { tcol } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
-import { assertCodeFree, createLogin, employeeCode, list, sendSetPasswordEmail } from '../../lib/data';
+import { assertCodeFree, commitLogin, createLogin, employeeCode, list, sendSetPasswordEmail } from '../../lib/data';
 import { usePaged } from '../../lib/paged';
 import { toCsv } from '../../lib/calc';
 import { Alert, Badge, Button, Input, Modal, PageHeader, SearchBox, Select, StatusFilter, Table, downloadCsv, toOptions, useAction, useAsync, useForm } from '../../components/ui';
@@ -22,24 +22,25 @@ export default function Faculty() {
   const [search, setSearch] = useState('');
   // Names are stored as written, mostly with a capital: so "meera" finds "Meera".
   const from = search.trim().replace(/^./, (c) => c.toUpperCase());
-  const page = usePaged(
-    () => query(tcol(iid, 'faculty'), ...(status ? [where('status', '==', status)] : []), ...(from ? [where('name', '>=', from), where('name', '<=', `${from}\uf8ff`)] : []), orderBy('name')),
-    [iid, status, from],
-  );
+  const filtered = () => query(tcol(iid, 'faculty'), ...(status ? [where('status', '==', status)] : []), ...(from ? [where('name', '>=', from), where('name', '<=', `${from}\uf8ff`)] : []), orderBy('name'));
+  const page = usePaged(filtered, [iid, status, from]);
+  const exporting = useAction();
+  // Every matching person, not only the rows loaded on screen.
+  const exportCsv = () => exporting.run(async () => downloadCsv('faculty.csv', toCsv([['Employee code', 'Name', 'Email', 'Phone', 'Designation', 'Status'],
+    ...(await list(filtered())).map((r) => [r.employeeCode, r.name, r.email, r.phone, r.designation, r.status])])));
   const del = useRemovePerson('faculty', () => page.reload());
   return (
     <>
       <PageHeader title="Faculty">
         <Button variant="primary" onClick={() => setCreating(true)}>Add faculty</Button>
         <Button onClick={() => setImporting(true)}>Import CSV</Button>
-        <Button disabled={!page.rows.length} onClick={() => downloadCsv('faculty.csv', toCsv([['Employee code', 'Name', 'Email', 'Phone', 'Designation', 'Status'],
-          ...page.rows.map((r) => [r.employeeCode, r.name, r.email, r.phone, r.designation, r.status])]))}>Export CSV</Button>
+        <Button disabled={!page.rows.length || exporting.busy} onClick={exportCsv}>Export CSV</Button>
       </PageHeader>
       <div className="mb-3 flex flex-wrap items-center gap-3">
         <StatusFilter value={status} onChange={setStatus} />
         <SearchBox value={search} onChange={setSearch} placeholder="Search by name (start of the name)" />
       </div>
-      <Alert kind="error">{page.error?.message || del.error}</Alert>
+      <Alert kind="error">{page.error?.message || del.error || exporting.error}</Alert>
       <Table plain paged more={page.more} onMore={page.loadMore}
         rows={page.rows}
         empty={page.loading ? 'Loading…' : 'No faculty found.'}
@@ -65,11 +66,11 @@ export default function Faculty() {
 }
 
 // Saves one faculty member and their login. Shared by the form and the CSV import.
-async function saveFaculty({ iid, uid }, values, uids) {
+async function saveFaculty({ iid, uid }, values) {
   const email = values.email.trim().toLowerCase();
   // Check first: a duplicate must not leave an orphaned login behind.
   await assertCodeFree(iid, values.employeeCode);
-  const loginUid = (uids[email] ??= await createLogin(iid, 'FACULTY', email));
+  const loginUid = await createLogin(iid, 'FACULTY', email);
   const ref = doc(tcol(iid, 'faculty'));
   const batch = writeBatch(db);
   const stamps = { createdAt: serverTimestamp(), updatedAt: serverTimestamp() };
@@ -83,7 +84,7 @@ async function saveFaculty({ iid, uid }, values, uids) {
     institutionId: iid, role: 'FACULTY', displayName: values.name.trim(), email, facultyId: ref.id,
     active: true, auditId, ...stamps,
   });
-  await batch.commit();
+  await commitLogin(batch, email);
   await sendSetPasswordEmail(email).catch(() => {});
 }
 
@@ -92,12 +93,11 @@ function CreateFaculty({ onClose }) {
   const departments = useAsync(async () => (await list(tcol(iid, 'departments'))).filter((d) => d.status !== 'INACTIVE'), [iid]);
   const { values, bind } = useForm({ employeeCode: '', name: '', email: '', phone: '', departmentId: '', designation: '' });
   const { busy, error, run } = useAction();
-  const uidCache = useRef({});
 
   const submit = (e) => {
     e.preventDefault();
     run(async () => {
-      await saveFaculty({ iid, uid }, values, uidCache.current);
+      await saveFaculty({ iid, uid }, values);
       onClose(true);
     });
   };
@@ -128,7 +128,6 @@ function ImportFaculty({ onClose }) {
   const { iid, uid } = useCtx();
   const departments = useAsync(async () => (await list(tcol(iid, 'departments'))).filter((d) => d.status !== 'INACTIVE'), [iid]);
   const { values, bind } = useForm({ departmentId: '' });
-  const uids = useRef({});
   return (
     <ImportCsv
       title="Import faculty" noun="faculty member" columns={['employeeCode', 'name', 'email', 'phone', 'designation']}
@@ -136,7 +135,7 @@ function ImportFaculty({ onClose }) {
       ready={Boolean(values.departmentId)} onClose={onClose}
       save={(row) => {
         if (!row.employeeCode || !row.name || !row.email) throw new Error('Needs an employee code, a name and an email.');
-        return saveFaculty({ iid, uid }, { ...row, departmentId: values.departmentId }, uids.current);
+        return saveFaculty({ iid, uid }, { ...row, departmentId: values.departmentId });
       }}
     >
       <div className="form-grid">

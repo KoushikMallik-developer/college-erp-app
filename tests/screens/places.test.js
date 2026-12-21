@@ -88,9 +88,11 @@ describe('library, run by the librarian', () => {
   it('adds, edits, archives and restores books, and adds copies', async () => {
     stock();
     await show(h(Library), as);
-    await fill('Search by title, author, ISBN or category', 'nothing like it');
+    await fill('Search by title (start of the title)', 'nothing like it');
     expect(text()).toContain('No book matches.');
-    await fill('Search by title, author, ISBN or category', '');
+    await fill('Search by title (start of the title)', 'cal'); // lower case still finds "Calculus"
+    expect(text()).toContain('Calculus');
+    await fill('Search by title (start of the title)', '');
     await click('Add book');
     await fill('Title', 'Algebra basics');
     await submit();

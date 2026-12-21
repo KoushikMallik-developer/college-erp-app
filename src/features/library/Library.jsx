@@ -1,11 +1,12 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { deleteField, doc, getCountFromServer, getDoc, increment, limit, orderBy, query, serverTimestamp, where, writeBatch } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { tcol, tdoc, isAdminRole, ROLES } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
 import { addDays, enrollmentKey, overdueDays } from '../../lib/calc';
-import { createAuthUser, list, sendSetPasswordEmail, withCurrentNames } from '../../lib/data';
+import { commitLogin, createAuthUser, list, sendSetPasswordEmail, withCurrentNames } from '../../lib/data';
+import { usePaged } from '../../lib/paged';
 import { Alert, Badge, Button, Input, Loading, Modal, PageHeader, Select, Table, Tabs, Textarea, toOptions, useAction, useAsync, useConfirm, useForm } from '../../components/ui';
 
 const MAX_LOANS = 3; // active loans per student
@@ -96,12 +97,11 @@ function CreateLibrary({ onClose }) {
   const { iid, uid } = useCtx();
   const { values, bind } = useForm({ name: '', email: '' });
   const { busy, error, run } = useAction();
-  const uids = useRef({}); // a retry reuses a login created by an attempt that failed later
   const submit = (e) => {
     e.preventDefault();
     run(async () => {
       const email = values.email.trim().toLowerCase();
-      const librarianUid = (uids.current[email] ??= await createAuthUser(email));
+      const librarianUid = await createAuthUser(email);
       const ref = doc(tcol(iid, 'libraries'));
       const batch = writeBatch(db);
       const auditId = audit(batch, { iid, uid }, 'LIBRARY_CREATED', 'libraries', ref.id, { name: values.name.trim(), librarian: email });
@@ -109,7 +109,7 @@ function CreateLibrary({ onClose }) {
       batch.set(doc(db, 'users', librarianUid), {
         institutionId: iid, role: ROLES.LIBRARIAN, libraryId: ref.id, displayName: email.split('@')[0], email, active: true, auditId, ...stamps(),
       });
-      await batch.commit();
+      await commitLogin(batch, email);
       await sendSetPasswordEmail(email).catch(() => {});
       onClose(true);
     });
@@ -138,13 +138,12 @@ function ReplaceLibrarian({ lib, onClose }) {
   const { iid, uid } = useCtx();
   const { values, bind } = useForm({ email: '' });
   const { busy, error, run } = useAction();
-  const uids = useRef({});
   const submit = (e) => {
     e.preventDefault();
     run(async () => {
       const email = values.email.trim().toLowerCase();
       if (email === lib.librarianEmail) throw new Error('That is already the librarian.');
-      const librarianUid = (uids.current[email] ??= await createAuthUser(email));
+      const librarianUid = await createAuthUser(email);
       const batch = writeBatch(db);
       const auditId = audit(batch, { iid, uid }, 'LIBRARIAN_REPLACED', 'libraries', lib.id, { from: lib.librarianEmail, to: email });
       batch.set(doc(db, 'users', librarianUid), {
@@ -152,7 +151,7 @@ function ReplaceLibrarian({ lib, onClose }) {
       });
       batch.update(doc(db, 'users', lib.librarianUid), { active: false, auditId, updatedAt: serverTimestamp() });
       batch.update(tdoc(iid, 'libraries', lib.id), { librarianEmail: email, librarianUid, updatedAt: serverTimestamp() });
-      await batch.commit();
+      await commitLogin(batch, email);
       await sendSetPasswordEmail(email).catch(() => {});
       onClose(true);
     });
@@ -179,12 +178,13 @@ function Catalog({ admin, libraryId }) {
   const [text, setText] = useState('');
   const [editing, setEditing] = useState(null); // a book, or {} for a new one
   const [stocking, setStocking] = useState(null);
-  const { data, loading, error, reload } = useAsync(() => list(query(tcol(iid, 'books'), where('libraryId', '==', libraryId), orderBy('title'), limit(300))), [iid, libraryId]);
+  // The server pages and searches the start of the title ("alg" finds "Algebra"); titles are stored as typed, mostly with a capital.
+  const from = text.trim().replace(/^./, (c) => c.toUpperCase());
+  const page = usePaged(() => query(tcol(iid, 'books'), where('libraryId', '==', libraryId), ...(admin ? [] : [where('status', '==', 'ACTIVE')]),
+    ...(from ? [where('title', '>=', from), where('title', '<=', `${from}\uf8ff`)] : []), orderBy('title')), [iid, libraryId, admin, from]);
+  const { rows, loading, error, reload } = page;
   const action = useAction();
   const confirm = useConfirm();
-  const needle = text.trim().toLowerCase();
-  const rows = (data ?? []).filter((b) => (admin || b.status === 'ACTIVE')
-    && (!needle || [b.title, b.author, b.isbn, b.category].some((v) => v?.toLowerCase().includes(needle))));
 
   const setStatus = (b, status) =>
     action.run(async () => {
@@ -198,30 +198,28 @@ function Catalog({ admin, libraryId }) {
   return (
     <>
       {admin && <div className="row"><Button variant="primary" onClick={() => setEditing({})}>Add book</Button></div>}
-      <Input label="Search by title, author, ISBN or category" value={text} onChange={setText} />
+      <Input label="Search by title (start of the title)" value={text} onChange={setText} />
       <Alert kind="error">{error?.message || action.error}</Alert>
-      {loading ? <Loading /> : (
-        <Table
-          rows={rows}
-          empty={needle ? 'No book matches.' : 'No books yet.'}
-          columns={[
-            { key: 'title', label: 'Title' },
-            { key: 'author', label: 'Author' },
-            { key: 'isbn', label: 'ISBN' },
-            { key: 'category', label: 'Category' },
-            { key: 'available', label: 'Available', render: (b) => (b.status === 'ARCHIVED' ? <Badge>archived</Badge> : `${b.available} of ${b.copies}`) },
-          ]}
-          actions={admin ? (b) => (
-            <>
-              <Button small onClick={() => setStocking(b)}>Add copies</Button>{' '}
-              <Button small onClick={() => setEditing(b)}>Edit</Button>{' '}
-              {b.status === 'ACTIVE'
-                ? <Button small variant="danger" onClick={() => confirm.ask({ title: `Archive “${b.title}”?`, body: 'Students stop seeing it. Loans and history stay.', label: 'Archive' }, () => setStatus(b, 'ARCHIVED'))}>Archive</Button>
-                : <Button small onClick={() => setStatus(b, 'ACTIVE')}>Restore</Button>}
-            </>
-          ) : undefined}
-        />
-      )}
+      <Table plain paged more={page.more} onMore={page.loadMore}
+        rows={rows}
+        empty={loading ? 'Loading…' : from ? 'No book matches.' : 'No books yet.'}
+        columns={[
+          { key: 'title', label: 'Title' },
+          { key: 'author', label: 'Author' },
+          { key: 'isbn', label: 'ISBN' },
+          { key: 'category', label: 'Category' },
+          { key: 'available', label: 'Available', render: (b) => (b.status === 'ARCHIVED' ? <Badge>archived</Badge> : `${b.available} of ${b.copies}`) },
+        ]}
+        actions={admin ? (b) => (
+          <>
+            <Button small onClick={() => setStocking(b)}>Add copies</Button>{' '}
+            <Button small onClick={() => setEditing(b)}>Edit</Button>{' '}
+            {b.status === 'ACTIVE'
+              ? <Button small variant="danger" onClick={() => confirm.ask({ title: `Archive “${b.title}”?`, body: 'Students stop seeing it. Loans and history stay.', label: 'Archive' }, () => setStatus(b, 'ARCHIVED'))}>Archive</Button>
+              : <Button small onClick={() => setStatus(b, 'ACTIVE')}>Restore</Button>}
+          </>
+        ) : undefined}
+      />
       {confirm.dialog}
       {editing && <BookForm book={editing} libraryId={libraryId} onClose={(saved) => { setEditing(null); if (saved) reload(); }} />}
       {stocking && <AddCopies book={stocking} onClose={(saved) => { setStocking(null); if (saved) reload(); }} />}
@@ -341,13 +339,12 @@ function MyLoans() {
 function Loans({ libraryId, writable }) {
   const { iid, uid, today } = useCtx();
   const [issuing, setIssuing] = useState(false);
-  const { data, loading, error, reload } = useAsync(
-    async () => {
-      const loans = await list(query(tcol(iid, 'loans'), where('libraryId', '==', libraryId), where('status', '==', 'ACTIVE'), orderBy('issuedAt', 'desc'), limit(100)));
-      const titled = await withCurrentNames(iid, loans, 'books', 'bookId', 'bookTitle', 'title');
-      return withCurrentNames(iid, titled, 'students', 'studentId', 'studentName');
-    }, [iid, libraryId],
+  const page = usePaged(
+    () => query(tcol(iid, 'loans'), where('libraryId', '==', libraryId), where('status', '==', 'ACTIVE'), orderBy('issuedAt', 'desc')),
+    [iid, libraryId],
+    async (loans) => withCurrentNames(iid, await withCurrentNames(iid, loans, 'books', 'bookId', 'bookTitle', 'title'), 'students', 'studentId', 'studentName'),
   );
+  const { loading, error, reload } = page;
   const action = useAction();
   const confirm = useConfirm();
 
@@ -371,8 +368,8 @@ function Loans({ libraryId, writable }) {
       <Alert kind="error">{error?.message || action.error}</Alert>
       <Alert kind="ok">{action.done}</Alert>
       {loading ? <Loading /> : (
-        <Table
-          rows={data}
+        <Table plain paged more={page.more} onMore={page.loadMore}
+          rows={page.rows}
           empty="Nothing is out on loan."
           columns={[
             { key: 'bookTitle', label: 'Book' },

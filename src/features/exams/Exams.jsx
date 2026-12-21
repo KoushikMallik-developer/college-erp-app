@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { addDoc, deleteDoc, getCountFromServer, getDoc, orderBy, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
+import { doc, getCountFromServer, getDoc, orderBy, query, serverTimestamp, where, writeBatch } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { ROLES, isWardRole, tcol, tdoc } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
-import { cgpa, checkExam, computeResult, gpa, scaleOf, toCsv, semesterLabels } from '../../lib/calc';
+import { cgpa, checkExam, computeResult, gpa, groupByCost, scaleOf, toCsv, semesterLabels } from '../../lib/calc';
 import { byId, chunk, list, namedClasses, openFilter } from '../../lib/data';
 import ExamSchedule, { paperTime } from './ExamSchedule';
 import { Alert, Badge, Button, Input, Loading, Modal, PageHeader, Select, Table, Textarea, toOptions, downloadCsv, useAction, useAsync, useConfirm, useForm } from '../../components/ui';
@@ -49,7 +49,7 @@ function AdminExams() {
 
 // Creates an exam, or edits one. The semester is fixed once created: papers and marks belong to it.
 function ExamForm({ exam, onClose }) {
-  const { iid } = useCtx();
+  const { iid, uid } = useCtx();
   const semesters = useAsync(async () => {
     if (exam) return []; // editing shows no semester dropdown
     const open = await openFilter(iid);
@@ -61,14 +61,15 @@ function ExamForm({ exam, onClose }) {
     e.preventDefault();
     run(async () => {
       const fields = { name: values.name.trim(), type: values.type.trim(), startDate: values.startDate, endDate: values.endDate, updatedAt: serverTimestamp() };
-      if (exam) await updateDoc(tdoc(iid, 'exams', exam.id), fields);
+      const ref = exam ? tdoc(iid, 'exams', exam.id) : doc(tcol(iid, 'exams'));
+      const batch = writeBatch(db);
+      audit(batch, { iid, uid }, exam ? 'EXAM_UPDATED' : 'EXAM_CREATED', 'exams', ref.id, { name: fields.name });
+      if (exam) batch.update(ref, fields);
       else {
         const sem = byId(semesters.data)[values.semesterId];
-        await addDoc(tcol(iid, 'exams'), {
-          ...fields, courseId: sem.courseId, semesterId: sem.id,
-          status: 'DRAFT', createdAt: serverTimestamp(),
-        });
+        batch.set(ref, { ...fields, courseId: sem.courseId, semesterId: sem.id, status: 'DRAFT', createdAt: serverTimestamp() });
       }
+      await batch.commit();
       onClose(true);
     });
   };
@@ -140,11 +141,14 @@ function ExamManager({ exam, onChange }) {
     const s = data.S[values.subjectId];
     const maxMarks = Number(values.maxMarks || s.maxMarks), passMarks = Number(values.passMarks || s.passMarks);
     if (!(maxMarks > 0 && passMarks >= 0 && passMarks <= maxMarks)) throw new Error('Max marks must be more than 0, and pass marks from 0 up to the max marks.');
-    await setDoc(tdoc(iid, 'examSubjects', `${exam.id}_${s.id}`), {
+    const batch = writeBatch(db);
+    audit(batch, { iid, uid }, 'PAPER_ADDED', 'examSubjects', `${exam.id}_${s.id}`, { name: `${s.name} — ${exam.name}` });
+    batch.set(tdoc(iid, 'examSubjects', `${exam.id}_${s.id}`), {
       examId: exam.id, subjectId: s.id, subjectName: s.name, maxMarks, passMarks,
       createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
       date: values.date || null, startTime: values.startTime || null, endTime: values.endTime || null, room: values.room.trim() || null,
     });
+    await batch.commit();
     setDetails(null);
     reload();
   };
@@ -157,7 +161,10 @@ function ExamManager({ exam, onChange }) {
 
   const deleteExam = () =>
     action.run(async () => {
-      await deleteDoc(tdoc(iid, 'exams', exam.id));
+      const batch = writeBatch(db);
+      audit(batch, { iid, uid }, 'EXAM_DELETED', 'exams', exam.id, { name: exam.name });
+      batch.delete(tdoc(iid, 'exams', exam.id));
+      await batch.commit();
       onChange();
     });
 
@@ -439,8 +446,7 @@ function MarksSheet({ exam, paper, a, ctx }) {
 
   const save = () =>
     run(async () => {
-      const batch = writeBatch(db);
-      let n = 0;
+      const writes = [];
       for (const s of data.roster) {
         if (!edits[s.studentId]) continue;
         const v = edits[s.studentId];
@@ -449,22 +455,26 @@ function MarksSheet({ exam, paper, a, ctx }) {
           throw new Error(`${s.studentName}: enter marks from 0 to ${paper.maxMarks}, or tick Absent.`);
         }
         const ref = tdoc(ctx.iid, 'studentMarks', `${paper.id}_${s.studentId}`);
-        if (data.saved[s.studentId]) {
-          batch.update(ref, { marks, absent: !!v.absent, updatedAt: serverTimestamp() });
-        } else {
-          batch.set(ref, {
+        // A new record costs one rule lookup (the student's enrollment).
+        writes.push(data.saved[s.studentId]
+          ? { cost: 0, run: (b) => b.update(ref, { marks, absent: !!v.absent, updatedAt: serverTimestamp() }) }
+          : { cost: 1, run: (b) => b.set(ref, {
             examId: exam.id, examSubjectId: paper.id, assignmentId: a.id, sectionId: a.sectionId, studentId: s.studentId,
             marks, absent: !!v.absent, enteredBy: ctx.uid, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
-          });
-        }
-        n++;
+          }) });
       }
-      if (!n) throw new Error('Nothing changed.');
+      if (!writes.length) throw new Error('Nothing changed.');
       try {
-        await batch.commit();
+        // The rules allow about 20 lookups per batch and 5 are always used here, so stay at 12.
+        for (const group of groupByCost(writes, 12)) {
+          const batch = writeBatch(db);
+          group.forEach((w) => w.run(batch));
+          await batch.commit();
+        }
       } catch (e) {
+        reload(); // earlier groups are saved
         if (e.code !== 'permission-denied') throw e;
-        throw new Error('Not saved. The results may be published, or the teacher before you entered some of these marks: an admin can remove those under Exams.');
+        throw new Error('Not all marks were saved. The results may be published, or the teacher before you entered some of these marks: an admin can remove those under Exams.');
       }
       setEdits({});
       reload();

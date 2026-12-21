@@ -5,10 +5,10 @@ import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { ROLES, isWardRole, tcol, tdoc } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
-import { MIN_ATTENDANCE, STATUSES, attendanceAdvice, attendanceBySubject, attendanceEntries, dayBefore, defaultPeriod, groupByCost, percent, periodChoices, pickMark, planAttendanceWrites, recordKey, toCsv } from '../../lib/calc';
+import { MIN_ATTENDANCE, STATUSES, attendanceAdvice, addDays, attendanceBySubject, attendanceEntries, defaultPeriod, groupByCost, percent, periodChoices, pickMark, planAttendanceWrites, recordKey, toCsv } from '../../lib/calc';
 import { byId, list, namedClasses } from '../../lib/data';
 import { searchPeople } from '../../components/SearchPalette';
-import { Alert, Badge, Button, Input, Loading, PageHeader, Select, Table, Tabs, downloadCsv, useAction, useAsync, linkBtn, linkList } from '../../components/ui';
+import { Alert, Badge, Button, Input, Loading, PageHeader, Select, Switch, Table, Tabs, downloadCsv, useAction, useAsync, linkBtn, linkList } from '../../components/ui';
 
 export default function Attendance() {
   const { role } = useCtx();
@@ -246,7 +246,7 @@ function useRange() {
   const { today } = useCtx();
   const [days, setDays] = useState('7');
   const [custom, setCustom] = useState({ from: '', to: '' });
-  const { from, to } = days === 'custom' ? custom : { from: days ? dayBefore(today(), days - 1) : '', to: '' };
+  const { from, to } = days === 'custom' ? custom : { from: days ? addDays(today(), 1 - days) : '', to: '' };
   const fields = (
     <>
       <Select label="Time range" value={days} onChange={setDays} placeholder="All time"
@@ -332,11 +332,12 @@ function Reports() {
   const { from, to, fields } = useRange();
   const [find, setFind] = useState('');
   const [lowOnly, setLowOnly] = useState(false);
+  const [ended, setEnded] = useState(false); // ended classes pile up every year, so they are read only when asked for
   const assignments = useAsync(async () => {
-    const rows = await namedClasses(iid, await list(tcol(iid, 'teachingAssignments')));
+    const rows = await namedClasses(iid, await list(ended ? tcol(iid, 'teachingAssignments') : query(tcol(iid, 'teachingAssignments'), where('active', '==', true))));
     // Running classes first, then by subject and section.
     return rows.map((a) => ({ ...a, label: classLabel(a) })).sort((x, y) => Number(y.active) - Number(x.active) || x.label.localeCompare(y.label));
-  }, [iid]);
+  }, [iid, ended]);
   const report = useAsync(async () => {
     if (!assignmentId) return null;
     const a = assignments.data.find((x) => x.id === assignmentId);
@@ -370,6 +371,7 @@ function Reports() {
       <div className="row mb-3">
         <Select label="Class (subject and section)" value={assignmentId} onChange={setAssignmentId}
           options={(assignments.data ?? []).map((a) => ({ value: a.id, label: a.label }))} />
+        <Switch label="Include ended classes" checked={ended} onChange={(v) => { setEnded(v); setAssignmentId(''); }} />
         {fields}
         <Input label="Find student" value={find} onChange={setFind} />
         <Button onClick={() => setLowOnly(!lowOnly)} aria-pressed={lowOnly} variant={lowOnly ? 'primary' : undefined}>Under {MIN_ATTENDANCE}% only</Button>

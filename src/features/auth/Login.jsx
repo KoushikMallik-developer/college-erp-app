@@ -37,6 +37,7 @@ export default function Login() {
             <div className="mt-6 mb-[22px] flex items-center justify-between rounded-3xl bg-brand-soft px-3.5 py-[11px] text-xs font-semibold text-brand-deep"><span>Sign in to your account</span><ShieldCheck size={16} /></div>
             <Alert kind="error">{error || accountError}</Alert>
             <Alert kind="ok">{done}</Alert>
+            {accountError?.startsWith('Could not reach') && <Button className="mb-3" onClick={() => window.location.reload()}>Try again</Button>}
             <form onSubmit={submit} className="grid gap-[18px] [&_input]:rounded-md [&_input]:border-line [&_input]:bg-soft [&_input]:px-[15px] [&_input]:py-[13px] [&_input]:text-[13px] [&_input:focus]:bg-card [&_label]:min-w-0 [&_label]:text-xs [&_button]:min-h-[46px] [&_button]:rounded-md [&_button.bg-brand]:shadow-[0_5px_12px_var(--glow)]">
               <Input label="Email or username" autoComplete="username" required value={email} onChange={setEmail} />
               <Input label="Password" type="password" autoComplete="current-password" required value={password} onChange={setPassword} />

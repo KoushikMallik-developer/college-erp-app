@@ -1,17 +1,17 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { doc, getDoc, orderBy, query, serverTimestamp, where, writeBatch } from 'firebase/firestore';
 import { Link } from 'react-router-dom';
 import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { tcol, tdoc } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
-import { academicYear, enrollmentKey, toCsv, underParent } from '../../lib/calc';
-import { createLogin, list, openFilter, sendSetPasswordEmail } from '../../lib/data';
+import { academicYear, enrollmentKey, toCsv } from '../../lib/calc';
+import { commitLogin, createLogin, list, sendSetPasswordEmail } from '../../lib/data';
 import { usePaged } from '../../lib/paged';
 import { Alert, Badge, Button, Input, Modal, PageHeader, SearchBox, Select, StatusFilter, Table, downloadCsv, toOptions, useAction, useAsync, useForm } from '../../components/ui';
 import ImportCsv from '../../components/ImportCsv';
 import { useRemovePerson } from '../../lib/remove';
-import { EditStudent } from './StudentDetail';
+import { EditStudent, departmentsOf, joinable } from './StudentDetail';
 import Promote from './Promote';
 
 export default function Students() {
@@ -22,12 +22,17 @@ export default function Students() {
   const [tool, setTool] = useState(null); // 'import' | 'promote'
   const key = enrollmentKey(search);
   const [editing, setEditing] = useState(null);
-  const page = usePaged(() => {
+  const filtered = () => {
     const c = [];
     if (status) c.push(where('status', '==', status));
     if (key) c.push(where('enrollmentKey', '>=', key), where('enrollmentKey', '<=', `${key}`));
     return query(tcol(iid, 'students'), ...c, orderBy('enrollmentKey'));
-  }, [iid, status, key]);
+  };
+  const page = usePaged(filtered, [iid, status, key]);
+  const exporting = useAction();
+  // Every matching student, not only the rows loaded on screen.
+  const exportCsv = () => exporting.run(async () => downloadCsv('students.csv', toCsv([['Enrollment number', 'Name', 'Email', 'Phone', 'Admission date', 'Academic year', 'Status'],
+    ...(await list(filtered())).map((r) => [r.enrollmentNumber, r.name, r.email, r.phone, r.admissionDate, r.academicYear, r.status])])));
 
   const del = useRemovePerson('students', () => page.reload());
   return (
@@ -36,14 +41,13 @@ export default function Students() {
         <Button variant="primary" onClick={() => setCreating(true)}>Add student</Button>
         <Button onClick={() => setTool('import')}>Import CSV</Button>
         <Button onClick={() => setTool('promote')}>Promote a class</Button>
-        <Button onClick={() => downloadCsv('students.csv', toCsv([['Enrollment number', 'Name', 'Email', 'Phone', 'Admission date', 'Academic year', 'Status'],
-          ...page.rows.map((r) => [r.enrollmentNumber, r.name, r.email, r.phone, r.admissionDate, r.academicYear, r.status])]))} disabled={!page.rows.length}>Export CSV</Button>
+        <Button onClick={exportCsv} disabled={!page.rows.length || exporting.busy}>Export CSV</Button>
       </PageHeader>
       <div className="mb-3 flex flex-wrap items-center gap-3">
         <StatusFilter value={status} onChange={setStatus} />
         <SearchBox value={search} onChange={setSearch} placeholder="Search by enrollment number" />
       </div>
-      <Alert kind="error">{page.error?.message || del.error}</Alert>
+      <Alert kind="error">{page.error?.message || del.error || exporting.error}</Alert>
       <Table plain paged more={page.more} onMore={page.loadMore}
         rows={page.rows}
         empty={page.loading ? 'Loading…' : 'No students found.'}
@@ -74,8 +78,7 @@ export default function Students() {
 export const csvYearHint = (e) => (e?.message?.startsWith('Academic year') ? new Error(`${e.message} In the CSV this is the academicYear column.`) : e);
 
 // Saves one student and, when asked, their login. Shared by the form and the CSV import.
-// `uids` remembers Auth accounts created by an attempt that failed later, so a retry reuses them.
-export async function saveStudent({ iid, uid }, values, uids) {
+export async function saveStudent({ iid, uid }, values) {
   const number = values.enrollmentNumber.trim();
   const key = enrollmentKey(number);
   // Check first: a duplicate must not leave an orphaned Auth account behind.
@@ -86,7 +89,7 @@ export async function saveStudent({ iid, uid }, values, uids) {
   if (!years) throw new Error('Academic year must look like 2025-2029 (the years the student studies).');
   const email = values.email.trim().toLowerCase();
   const wantLogin = values.login && email;
-  const loginUid = wantLogin ? (uids[email] ??= await createLogin(iid, 'STUDENT', email)) : null;
+  const loginUid = wantLogin ? await createLogin(iid, 'STUDENT', email) : null;
 
   const studentRef = doc(tcol(iid, 'students'));
   const batch = writeBatch(db);
@@ -105,7 +108,7 @@ export async function saveStudent({ iid, uid }, values, uids) {
     });
   }
   try {
-    await batch.commit();
+    await (loginUid ? commitLogin(batch, email) : batch.commit());
   } catch (err) {
     if (err.code === 'permission-denied') {
       throw new Error('Could not save. The enrollment number may have just been taken, or you lack permission.');
@@ -115,14 +118,6 @@ export async function saveStudent({ iid, uid }, values, uids) {
   if (loginUid) await sendSetPasswordEmail(email).catch(() => {});
 }
 
-// The departments and courses a new student can join.
-async function joinable(iid) {
-  const open = await openFilter(iid);
-  return { departments: open.departments.filter(open), courses: open.courses.filter(open) };
-}
-
-const departmentsOf = (refs, courseId) => (refs?.departments ?? []).filter((d) => underParent(d, 'courseId', courseId));
-
 function CreateStudent({ onClose }) {
   const { iid, uid } = useCtx();
   const refs = useAsync(() => joinable(iid), [iid]);
@@ -130,13 +125,12 @@ function CreateStudent({ onClose }) {
     enrollmentNumber: '', name: '', email: '', phone: '', admissionDate: '', academicYear: '', departmentId: '', courseId: '', login: true,
   });
   const { busy, error, run } = useAction();
-  const uidCache = useRef({}); // a retry reuses an Auth account created by a failed attempt
 
   const submit = (e) => {
     e.preventDefault();
     run(async () => {
       if (values.login && !values.email.trim()) throw new Error('Add an email to create a login, or untick the box. You can also add a login later from their profile.');
-      await saveStudent({ iid, uid }, values, uidCache.current);
+      await saveStudent({ iid, uid }, values);
       onClose(true);
     });
   };
@@ -172,7 +166,6 @@ function ImportStudents({ onClose }) {
   const { iid, uid } = useCtx();
   const refs = useAsync(() => joinable(iid), [iid]);
   const { values, bind, set } = useForm({ departmentId: '', courseId: '', login: true });
-  const uids = useRef({});
   return (
     <ImportCsv
       title="Import students" noun="student" columns={['enrollmentNumber', 'name', 'email', 'phone', 'admissionDate', 'academicYear']}
@@ -180,7 +173,7 @@ function ImportStudents({ onClose }) {
       ready={Boolean(values.departmentId && values.courseId)} onClose={onClose}
       save={(row) => {
         if (!row.enrollmentNumber || !row.name || !/^\d{4}-\d{2}-\d{2}$/.test(row.admissionDate)) throw new Error('Needs an enrollment number, a name and an admission date like 2026-07-01.');
-        return saveStudent({ iid, uid }, { ...row, departmentId: values.departmentId, courseId: values.courseId, login: values.login }, uids.current)
+        return saveStudent({ iid, uid }, { ...row, departmentId: values.departmentId, courseId: values.courseId, login: values.login })
           .catch((e) => { throw csvYearHint(e); });
       }}
     >

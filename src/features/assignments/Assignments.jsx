@@ -1,6 +1,8 @@
 import { useState } from 'react';
-import { addDoc, deleteDoc, getDoc, query, serverTimestamp, setDoc, where } from 'firebase/firestore';
+import { doc, getDoc, query, serverTimestamp, setDoc, where, writeBatch } from 'firebase/firestore';
 import { useCtx } from '../../app/AuthProvider';
+import { db } from '../../lib/firebase';
+import { audit } from '../../lib/audit';
 import { ROLES, isAdminRole, tcol, tdoc } from '../../lib/tenant';
 import { currentEnrollment, taskState, validLink } from '../../lib/calc';
 import { byId, list, namedClasses } from '../../lib/data';
@@ -95,7 +97,7 @@ function HandIn({ task, mine, onClose }) {
 /* ---------------- teachers and admins ---------------- */
 
 function StaffTasks() {
-  const { iid, profile, role } = useCtx();
+  const { iid, uid, profile, role } = useCtx();
   const admin = isAdminRole(role);
   const [creating, setCreating] = useState(false);
   const [viewing, setViewing] = useState(null);
@@ -106,7 +108,13 @@ function StaffTasks() {
   );
   const remove = (t) => confirm.ask(
     { title: 'Delete this assignment?', body: `${t.title}. Students' hand-ins stay in the records but can no longer be opened from here.`, label: 'Delete' },
-    async () => { await deleteDoc(tdoc(iid, 'tasks', t.id)); reload(); },
+    async () => {
+      const batch = writeBatch(db);
+      audit(batch, { iid, uid }, 'TASK_DELETED', 'tasks', t.id, { title: t.title });
+      batch.delete(tdoc(iid, 'tasks', t.id));
+      await batch.commit();
+      reload();
+    },
   );
   if (loading) return <Loading />;
   if (error) return <Alert kind="error">{error.message}</Alert>;
@@ -127,7 +135,7 @@ function StaffTasks() {
 }
 
 function NewTask({ admin, onClose }) {
-  const { iid, profile, today } = useCtx();
+  const { iid, uid, profile, today } = useCtx();
   const classes = useAsync(async () => {
     const rows = await list(admin
       ? query(tcol(iid, 'teachingAssignments'), where('active', '==', true))
@@ -143,10 +151,14 @@ function NewTask({ admin, onClose }) {
       if (!a) throw new Error('Choose the class.');
       if (values.dueDate < today()) throw new Error('The due date cannot be in the past.');
       if (values.linkUrl.trim() && !validLink(values.linkUrl)) throw new Error('The attached link must start with https://');
-      await addDoc(tcol(iid, 'tasks'), {
+      const ref = doc(tcol(iid, 'tasks'));
+      const batch = writeBatch(db);
+      audit(batch, { iid, uid }, 'TASK_CREATED', 'tasks', ref.id, { title: values.title.trim() });
+      batch.set(ref, {
         assignmentId: a.id, sectionId: a.sectionId, semesterId: a.semesterId, subjectName: a.subjectName, facultyId: a.facultyId, facultyName: a.facultyName,
         title: values.title.trim(), details: values.details.trim(), dueDate: values.dueDate, linkUrl: values.linkUrl.trim() || null, createdAt: serverTimestamp(),
       });
+      await batch.commit();
       onClose(true);
     });
   };

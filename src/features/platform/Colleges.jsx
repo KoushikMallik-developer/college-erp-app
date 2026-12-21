@@ -1,13 +1,13 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { collection, doc, getDoc, getDocs, orderBy, query, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { platformAudit } from '../../lib/audit';
 import { toCsv, validTimeZone } from '../../lib/calc';
-import { createAuthUser, sendSetPasswordEmail, slug } from '../../lib/data';
+import { commitLogin, createAuthUser, sendSetPasswordEmail, slug } from '../../lib/data';
 import { eraseCollege } from '../../lib/erase';
 import { FEATURES } from '../../lib/features';
-import { Alert, Badge, Button, Input, Modal, PageHeader, Table, downloadCsv, useAction, useAsync, useConfirm, useForm } from '../../components/ui';
+import { Alert, Badge, Button, Input, Modal, PageHeader, Table, downloadCsv, useAction, useAsync, useConfirm, useForm, useToast } from '../../components/ui';
 
 const blank = { name: '', code: '', timezone: 'Asia/Kolkata', plan: '', adminName: '', adminEmail: '' };
 
@@ -152,7 +152,7 @@ function CreateCollege({ onClose }) {
   const { uid } = useCtx();
   const { values, bind } = useForm(blank);
   const { busy, error, run } = useAction();
-  const uidCache = useRef({}); // lets a retry reuse an Auth account created by a failed attempt
+  const toast = useToast();
 
   const submit = (e) => {
     e.preventDefault();
@@ -165,7 +165,7 @@ function CreateCollege({ onClose }) {
       if ((await getDoc(doc(db, 'institutions', iid))).exists()) throw new Error('That college code is already taken.');
       if ((await getDoc(doc(db, 'retiredCodes', iid))).exists()) throw new Error('That code belonged to a deleted college and cannot be used again.');
       const email = values.adminEmail.trim().toLowerCase();
-      const adminUid = (uidCache.current[email] ??= await createAuthUser(email));
+      const adminUid = await createAuthUser(email);
       const batch = writeBatch(db);
       const auditId = platformAudit(batch, uid, 'COLLEGE_CREATED', iid, { name: values.name });
       batch.set(doc(db, 'institutions', iid), {
@@ -176,8 +176,9 @@ function CreateCollege({ onClose }) {
         institutionId: iid, role: 'SUPER_ADMIN', displayName: values.adminName.trim(), email, active: true,
         createdAt: serverTimestamp(), updatedAt: serverTimestamp(), auditId,
       });
-      await batch.commit();
-      await sendSetPasswordEmail(email);
+      await commitLogin(batch, email);
+      // The college exists by now, so a failed email must not look like a failed save.
+      await sendSetPasswordEmail(email).catch(() => toast('College created, but the email did not go. The Super Admin can use "Forgot password" on the sign-in page.'));
       onClose();
     });
   };

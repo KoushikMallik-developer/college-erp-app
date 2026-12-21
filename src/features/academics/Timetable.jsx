@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { deleteDoc, doc, query, serverTimestamp, setDoc, where, writeBatch } from 'firebase/firestore';
+import { doc, query, serverTimestamp, where, writeBatch } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { ROLES, isAdminRole, tcol, tdoc } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
-import { currentEnrollment, currentSlots, generateTimetable, periodTimes, roomKey, sectionLabels, semesterLabels, slotLocks } from '../../lib/calc';
+import { currentEnrollment, currentSlots, generateTimetable, periodTimes, roomKey, sectionLabels, semesterLabels, slotLocks, timeClash, weekdayOf } from '../../lib/calc';
 import { byId, chunk, list, openFilter, removeSlots, sectionClasses } from '../../lib/data';
 import { Alert, Button, Input, Loading, Modal, PageHeader, Select, Table, toOptions, useAction, useAsync, useForm, checkCls } from '../../components/ui';
 
@@ -154,6 +154,12 @@ function SlotForm({ slot, onClose }) {
         room: values.room.trim(), roomKey: roomKey(values.room),
         startTime: times[0], endTime: times[1],
       };
+      // Locks only compare period numbers, and sections may keep different times.
+      // shortcut: checked here, not in the rules, so two admins saving in the same second can still overlap.
+      const booked = await Promise.all([['facultyId', next.facultyId], ['roomKey', next.roomKey]]
+        .map(([field, value]) => list(query(tcol(iid, 'timetableSlots'), where(field, '==', value)))));
+      const taken = booked.flat().find((o) => o.id !== slot.id && o.period !== next.period && timeClash(o, next));
+      if (taken) throw new Error(`The ${taken.facultyId === next.facultyId ? 'teacher' : 'room'} is already booked from ${taken.startTime} to ${taken.endTime} that day.`);
       const slotRef = isNew ? doc(tcol(iid, 'timetableSlots')) : tdoc(iid, 'timetableSlots', slot.id);
       const oldLocks = isNew ? [] : slotLocks(slot);
       const newLocks = slotLocks(next);
@@ -233,30 +239,38 @@ function SlotForm({ slot, onClose }) {
 
 // A cancelled class or a substitute teacher for one date. The timetable itself does not change.
 function DayChange({ slot, onClose }) {
-  const { iid, today } = useCtx();
+  const { iid, uid, today } = useCtx();
   const faculty = useAsync(() => list(query(tcol(iid, 'faculty'), where('status', '==', 'ACTIVE'))), [iid]);
   const { values, bind } = useForm({ date: today(), type: 'CANCELLED', substituteId: '', reason: '' });
   const { busy, error, run } = useAction();
-  const weekday = (iso) => ((new Date(`${iso}T00:00:00Z`).getUTCDay() + 6) % 7) + 1;
   const id = `${values.date}_${slot.id}`;
 
   const save = (e) => {
     e.preventDefault();
     run(async () => {
-      if (weekday(values.date) !== slot.dayOfWeek) throw new Error(`This class is on ${DAYS[slot.dayOfWeek - 1]}. Pick a ${DAYS[slot.dayOfWeek - 1]}.`);
+      if (weekdayOf(values.date) !== slot.dayOfWeek) throw new Error(`This class is on ${DAYS[slot.dayOfWeek - 1]}. Pick a ${DAYS[slot.dayOfWeek - 1]}.`);
       const sub = values.type === 'SUBSTITUTE' && byId(faculty.data)[values.substituteId];
       if (values.type === 'SUBSTITUTE' && !sub) throw new Error('Choose the substitute teacher.');
       // shortcut: the substitute's own classes in that period are not checked, check the teacher is free before saving.
-      await setDoc(tdoc(iid, 'timetableChanges', id), {
+      const batch = writeBatch(db);
+      audit(batch, { iid, uid }, 'CLASS_CHANGED', 'timetableChanges', id, { name: `${slot.subjectName} on ${values.date}`, type: values.type });
+      batch.set(tdoc(iid, 'timetableChanges', id), {
         date: values.date, slotId: slot.id, sectionId: slot.sectionId, type: values.type, reason: values.reason.trim(),
         facultyId: slot.facultyId, subjectName: slot.subjectName, dayOfWeek: slot.dayOfWeek, period: slot.period,
         startTime: slot.startTime ?? null, endTime: slot.endTime ?? null, room: slot.room,
         ...(sub && { substituteFacultyId: sub.id, substituteFacultyName: sub.name }), createdAt: serverTimestamp(),
       });
+      await batch.commit();
       onClose(true);
     });
   };
-  const restore = () => run(async () => { await deleteDoc(tdoc(iid, 'timetableChanges', id)); onClose(true); });
+  const restore = () => run(async () => {
+    const batch = writeBatch(db);
+    audit(batch, { iid, uid }, 'CLASS_CHANGE_REMOVED', 'timetableChanges', id, { name: `${slot.subjectName} on ${values.date}` });
+    batch.delete(tdoc(iid, 'timetableChanges', id));
+    await batch.commit();
+    onClose(true);
+  });
 
   return (
     <Modal title="Change for one day" onClose={() => onClose(false)}>
@@ -331,6 +345,10 @@ function Generate({ sectionId, onClose }) {
       const gone = new Set(removed.map((x) => x.id));
       const kept = [...all.values()].filter((x) => !gone.has(x.id));
       const busy = new Set(kept.flatMap(slotLocks));
+      // A period with another number can still run at the same clock time.
+      kept.forEach((x) => times.forEach(([startTime, endTime], i) => {
+        if (timeClash(x, { dayOfWeek: x.dayOfWeek, startTime, endTime })) slotLocks({ ...x, period: i + 1 }).forEach((id) => busy.add(id));
+      }));
       const periods = times.map((_, i) => i + 1);
       const result = generateTimetable({ sectionId, requirements, days: values.days, periods, rooms: keys, busy });
       setPlan({ ...result, requirements, kept: kept.filter((x) => x.sectionId === sectionId), roomName: Object.fromEntries(names), remove: removed, periods, times });

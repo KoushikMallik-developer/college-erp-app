@@ -5,7 +5,7 @@ import { useLive } from '../lib/liveContext';
 import { Timestamp, getCountFromServer, getDoc, limit, orderBy, query, serverTimestamp, setDoc, where } from 'firebase/firestore';
 import { useCtx } from '../app/AuthProvider';
 import { tcol, tdoc, isAdminRole, ROLES } from '../lib/tenant';
-import { currentEnrollment } from '../lib/calc';
+import { currentEnrollment, forAudience } from '../lib/calc';
 import { list } from '../lib/data';
 import { stash } from '../lib/stash';
 import { Button, Modal, iconBtn, linkList } from './ui';
@@ -45,8 +45,7 @@ async function loadNotices({ iid, uid, role, profile, has }) {
   const items = [];
 
   const recent = has('announcements') ? await list(query(tcol(iid, 'announcements'), where('status', '==', 'PUBLISHED'), orderBy('publishedAt', 'desc'), limit(3))) : [];
-  const fresh = recent.filter((a) => a.publishedAt?.toDate() > since('announcementsSeenAt')
-    && (admin || !a.audienceRoles?.length || a.audienceRoles.includes(role)));
+  const fresh = recent.filter((a) => a.publishedAt?.toDate() > since('announcementsSeenAt') && forAudience(a, role));
   if (fresh.length) items.push({ key: 'announcementsSeenAt', to: '/announcements', n: fresh.length, text: `${plural(fresh.length, 'new announcement', 'new announcements')}${fresh.length === 3 ? ' or more' : ''}` });
 
   const events = has('calendar') ? await count(query(tcol(iid, 'calendarEvents'), where('createdAt', '>', Timestamp.fromDate(since('eventsSeenAt'))))) : 0;

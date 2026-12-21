@@ -38,6 +38,7 @@ Public: `/` (landing page) and `/login`. Menus are defined in `navFor()` in `src
 | Loading and empty | `Loading`, `Spinner`, `Empty` | |
 | Status | `Badge` | Always with text, never colour alone |
 | CSV import | `ImportCsv` | At most 300 rows; lists failed rows |
+| CSV export | `downloadCsv` | Query every matching row on click, not the rows on screen |
 
 ## Rules for screens
 

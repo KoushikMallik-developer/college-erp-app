@@ -4,6 +4,7 @@ import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { ROLES, isAdminRole, tcol, tdoc } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
+import { forAudience } from '../../lib/calc';
 import { list } from '../../lib/data';
 import { Alert, Badge, Button, Input, Loading, Modal, PageHeader, Textarea, useAction, useAsync, useConfirm, useForm } from '../../components/ui';
 
@@ -20,7 +21,7 @@ export function AnnouncementList({ limitTo = 50 }) {
   );
   if (loading) return <Loading />;
   if (error) return <Alert kind="error">{error.message}</Alert>;
-  const mine = data.filter((a) => !a.audienceRoles?.length || a.audienceRoles.includes(role) || (role === ROLES.PARENT && a.audienceRoles.includes(ROLES.STUDENT)) || isAdminRole(role));
+  const mine = data.filter((a) => forAudience(a, role));
   if (!mine.length) return <p className="muted">No announcements.</p>;
   return mine.map((a) => (
     <article key={a.id} style={{ marginBottom: 12 }}>

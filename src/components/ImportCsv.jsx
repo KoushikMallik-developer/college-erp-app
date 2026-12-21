@@ -36,7 +36,7 @@ export default function ImportCsv({ title, noun, columns, sample, ready, save, o
   };
 
   return (
-    <Modal title={title} onClose={() => onClose(Boolean(result?.saved))}>
+    <Modal title={title} onClose={() => !busy && onClose(Boolean(result?.saved))}>
       <p className="muted">Use a CSV file with these columns on the first line: <strong>{columns.join(', ')}</strong>. Rows that already exist are skipped with a message, so it is safe to run a file again.</p>
       <p><Button small onClick={() => downloadCsv(`${noun}-template.csv`, toCsv([columns, sample]))}>Download a template</Button></p>
       {children}
@@ -50,7 +50,7 @@ export default function ImportCsv({ title, noun, columns, sample, ready, save, o
         </>
       )}
       <div className="modal-actions">
-        <Button onClick={() => onClose(Boolean(result?.saved))}>Close</Button>
+        <Button disabled={busy} onClick={() => onClose(Boolean(result?.saved))}>Close</Button>
         <Button variant="primary" disabled={busy || !rows || !ready || Boolean(result)} onClick={start}>{busy ? 'Importing…' : 'Import'}</Button>
       </div>
     </Modal>

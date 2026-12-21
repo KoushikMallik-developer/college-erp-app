@@ -105,6 +105,8 @@ Everything else is under `institutions/{iid}/`:
 | Need | Technique |
 |---|---|
 | Unique enrollment number | A create-only index document in the same batch |
+| No login without its records | `commitLogin(batch, email)` removes the new Auth account when the batch fails |
+| Marks only for the class | A new `studentMarks` record needs an enrollment in that semester and section |
 | No timetable clash | Three create-only lock documents; the slot rule checks each lock names this slot |
 | One record per student and class | Fixed document IDs and map keys |
 | A change must be logged | The rule requires an audit entry that is **new in this batch** |
@@ -113,9 +115,9 @@ Everything else is under `institutions/{iid}/`:
 | Results appear at once | Draft results are written first, then one write sets the exam to `PUBLISHED` |
 | Delete only unused records | The screen checks before deleting (not the rules) |
 
-**Checked only in the app, not in the rules** (a second admin acting in the same second, or a hand-made request, can get past them): one teacher per subject and section, one active semester per number, delete and move protection, the running-class block, unique employee code, the 3-book limit, and feature switches.
+**Checked only in the app, not in the rules** (a second admin acting in the same second, or a hand-made request, can get past them): one teacher per subject and section, one active semester per number, no overlapping clock times for a room or teacher, delete and move protection, the running-class block, unique employee code, the 3-book limit, and feature switches.
 
-**Rule lookup limit.** A batch allows about 20 lookups. Attendance saves in groups that cost at most 14 (`groupByCost`); timetable slots save 5 at a time. These saves are not atomic as a whole, but each group can be repeated.
+**Rule lookup limit.** A batch allows about 20 lookups. Attendance saves in groups that cost at most 14 (`groupByCost`); timetable slots (and a replaced teacher's slots) save 5 at a time; marks save at most 12 new records at a time. These saves are not atomic as a whole, but each group can be repeated.
 
 ## 7. Live refresh and reads
 

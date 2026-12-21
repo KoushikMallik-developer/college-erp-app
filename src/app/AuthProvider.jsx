@@ -32,7 +32,8 @@ export function AuthProvider({ children }) {
             try {
               const inst = await getDoc(doc(db, 'institutions', profile.institutionId));
               institution = { id: inst.id, ...inst.data() };
-            } catch {
+            } catch (e) {
+              if (e?.code !== 'permission-denied') throw e; // a dropped network is not a suspended college
               return reject('This college is suspended or unavailable. Contact the platform owner.');
             }
           }
@@ -40,8 +41,10 @@ export function AuthProvider({ children }) {
           const needs = { PARENT: 'parents', LIBRARIAN: 'library' }[profile.role];
           if (needs && !featureOn(institution.off, needs)) return reject('This kind of access is switched off for your college.');
           setState({ ...EMPTY, user, profile, institution });
-        } catch {
-          reject('Could not load your account.');
+        } catch (e) {
+          if (e?.code === 'permission-denied') return reject('Could not load your account.');
+          // Offline or timed out: keep the sign-in, so a reload tries again without asking for the password.
+          setState({ ...EMPTY, error: 'Could not reach the server. Check your connection and reload the page.' });
         }
       }),
     [],

@@ -5,7 +5,7 @@ import { auth, db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { platformAudit } from '../../lib/audit';
 import { loginEmail } from '../../lib/calc';
-import { createAuthUser, list } from '../../lib/data';
+import { commitLogin, createAuthUser, list } from '../../lib/data';
 import { Alert, Button, Input, Loading, Modal, PageHeader, Table, useAction, useAsync, useForm } from '../../components/ui';
 
 const MIN = 6; // Firebase Auth refuses shorter passwords
@@ -90,7 +90,7 @@ function AddAdmin({ onClose }) {
         institutionId: 'platform', role: 'PLATFORM_ADMIN', displayName: values.name.trim(), email, active: true,
         auditId, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
       });
-      await batch.commit();
+      await commitLogin(batch, email);
       onClose(true);
     });
   };

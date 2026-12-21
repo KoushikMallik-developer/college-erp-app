@@ -308,7 +308,7 @@ export function nowIn(timeZone, now = new Date()) {
   return { day: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(p.weekday) + 1, minutes: Number(p.hour) * 60 + Number(p.minute) };
 }
 
-const clockMinutes = (t) => { const [h, m] = t.split(':'); return Number(h) * 60 + Number(m); };
+export const clockMinutes = (t) => { const [h, m] = t.split(':'); return Number(h) * 60 + Number(m); };
 
 // Which class is on now and which is next, from slots that carry startTime and endTime.
 export function classNow(slots, day, minutes) {
@@ -319,7 +319,7 @@ export function classNow(slots, day, minutes) {
   };
 }
 
-const weekdayOf = (iso) => ((new Date(`${iso}T00:00:00Z`).getUTCDay() + 6) % 7) + 1; // Mon = 1, as in the timetable
+export const weekdayOf = (iso) => ((new Date(`${iso}T00:00:00Z`).getUTCDay() + 6) % 7) + 1; // Mon = 1, as in the timetable
 
 // The lessons a teacher has for a class on a date's weekday, from the timetable. No slots yet: all eight periods.
 export function periodChoices(slots, assignmentId, date) {
@@ -518,6 +518,12 @@ export const csvEscape = (v) => {
 };
 export const toCsv = (rows) => rows.map((r) => r.map(csvEscape).join(',')).join('\n');
 
+// Two periods on the same day whose clock times overlap. Period numbers alone miss this when sections keep different times.
+export const timeClash = (a, b) => a.dayOfWeek === b.dayOfWeek && !!a.startTime && !!b.startTime && a.startTime < b.endTime && b.startTime < a.endTime;
+
+// Who an announcement is shown to. A parent reads what students read; admins see everything.
+export const forAudience = (a, role) => !a.audienceRoles?.length || ['SUPER_ADMIN', 'COLLEGE_ADMIN'].includes(role) || a.audienceRoles.includes(role === 'PARENT' ? 'STUDENT' : role);
+
 // Waiting or approved leave that shares a day with the new range (ISO dates compare as text).
 export const leaveOverlaps = (requests, from, to) =>
   requests.filter((r) => r.kind === 'LEAVE' && ['PENDING', 'APPROVED'].includes(r.status) && r.fromDate <= to && from <= r.toDate);
@@ -571,5 +577,3 @@ export function classLine(department, semesterNumber, section) {
   const year = Math.ceil(Number(semesterNumber) / 2);
   return [department, year > 0 && `${year}${['st', 'nd', 'rd'][year - 1] ?? 'th'} year`, section].filter(Boolean).join(' · ');
 }
-
-export const dayBefore = (date, n) => new Date(Date.parse(`${date}T00:00:00Z`) - n * 864e5).toISOString().slice(0, 10);

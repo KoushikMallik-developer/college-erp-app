@@ -28,3 +28,21 @@ it('an old audit entry names the teacher, not their id', async () => {
   expect(withTeacherName({ facultyId: 'gone', replaced: 'a9' }, {})).toEqual({ name: 'a teacher since removed' });
   expect(withTeacherName({ name: 'Maths — Meera' }, {})).toEqual({ name: 'Maths — Meera' });
 });
+
+it.each([1, 2, 5])('does not read all students when the start of the name already gives %i hit(s)', async (n) => {
+  const { searchPeople } = await import('../src/components/SearchPalette.jsx');
+  people.prefix = Array.from({ length: n }, (_, i) => ({ id: `p${i}`, name: `Mallik ${i}`, status: 'ACTIVE' }));
+  people.students.push({ id: 'late', name: 'Zed Mallik', status: 'ACTIVE' }); // only a full read could find this one
+  const found = await searchPeople(`i${n}`, 'mallik');
+  expect(found.students.map((r) => r.id)).toEqual(Array.from({ length: n }, (_, i) => `p${i}`));
+  people.prefix = [];
+  people.students.pop();
+});
+
+it('once everyone is remembered, a surname also finds people whose name does not start with it', async () => {
+  const { searchPeople } = await import('../src/components/SearchPalette.jsx');
+  await searchPeople('j', 'mallik'); // nothing starts with it, so everyone is read and remembered
+  people.prefix = [{ id: 'p9', name: 'Mallik Rao', status: 'ACTIVE' }];
+  expect((await searchPeople('j', 'mallik')).students.map((r) => r.id).sort()).toEqual(['p9', 's1']);
+  people.prefix = [];
+});
