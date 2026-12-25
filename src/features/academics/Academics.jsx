@@ -4,7 +4,7 @@ import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { tcol, tdoc } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
-import { assignmentClash, sectionLabels, semesterLabels, semesterNumberClash, taughtIn, timeClash } from '../../lib/calc';
+import { assignmentClash, sectionLabels, semesterLabels, semesterNumberClash, subjectTaken, taughtIn, timeClash } from '../../lib/calc';
 import { assertNotTaught, byId, chunk, deleteAssignment, enrolledNote, list, openFilter, removeFromTimetable, setSubjectNameOnClasses } from '../../lib/data';
 import { Alert, Badge, Button, Loading, Modal, PageHeader, SearchBox, Select, Switch, Table, Tabs, hasText, toOptions, useAction, useAsync, useForm, useConfirm } from '../../components/ui';
 import CrudPage, { RefFilters } from './CrudPage';
@@ -46,9 +46,12 @@ const CONFIGS = {
     usedBy: [['teachingAssignments', 'subjectId'], ['examSubjects', 'subjectId']],
     lockedWhenUsed: { fields: ['courseId', 'departmentId', 'semesterNumber'], by: ['teachingAssignments', 'examSubjects'], key: 'subjectId', message: 'This subject has teachers or exam papers, so it cannot move to another course, department or semester.' },
     onSaved: (iid, id, data, today, isNew) => !isNew && setSubjectNameOnClasses(iid, id, data.name, today),
-    check: (d, lookups) => {
+    check: (d, lookups, record, rows) => {
       if (d.status === 'INACTIVE') return '';
       if (d.passMarks > d.maxMarks) return 'Pass marks cannot be more than the maximum marks.';
+      // Older duplicates stay editable until one of these fields changes.
+      const moved = !record.id || record.status === 'INACTIVE' || ['name', 'code', 'courseId', 'departmentId', 'semesterNumber'].some((k) => d[k] !== record[k]);
+      if (moved && subjectTaken(d, rows.filter((s) => s.id !== record.id && s.status !== 'INACTIVE'))) return 'This subject already exists in this department and semester.';
       const course = lookups.courseId[d.courseId];
       return course?.duration && d.semesterNumber > course.duration ? `${course.name} has only ${course.duration} semesters.` : '';
     },

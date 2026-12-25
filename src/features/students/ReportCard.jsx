@@ -1,31 +1,29 @@
-import { getDoc, query, where } from 'firebase/firestore';
+import { query, where } from 'firebase/firestore';
 import { useCtx } from '../../app/AuthProvider';
-import { tcol, tdoc } from '../../lib/tenant';
-import { attendanceBySubject, cgpa, gpa, percent, scaleOf } from '../../lib/calc';
-import { byId, list } from '../../lib/data';
+import { tcol } from '../../lib/tenant';
+import { MIN_ATTENDANCE, attendanceBySubject, cgpa, gpa, percent, scaleOf } from '../../lib/calc';
+import { list, loadByIds, publishedResults } from '../../lib/data';
 import { Alert, Badge, Button, Loading, Table, useAsync } from '../../components/ui';
 
 // Attendance by subject plus every published result, laid out to print on one or two pages.
 export default function ReportCard({ student }) {
   const { iid, institution, has } = useCtx();
   const { data, loading, error } = useAsync(async () => {
-    const [docs, subjects, exams] = await Promise.all([
+    const [docs, results] = await Promise.all([
       list(query(tcol(iid, 'studentAttendance'), where('studentId', '==', student.id))),
-      list(tcol(iid, 'subjects')),
-      list(query(tcol(iid, 'exams'), where('status', '==', 'PUBLISHED'))),
+      publishedResults(iid, student.id),
     ]);
-    const S = byId(subjects);
-    const snaps = await Promise.all(exams.map((e) => getDoc(tdoc(iid, 'results', `${e.id}_${student.id}`))));
+    const S = await loadByIds(iid, 'subjects', docs.map((d) => d.subjectId));
     return {
       attendance: Object.entries(attendanceBySubject(docs)).map(([id, t]) => ({ id, subject: S[id]?.name ?? id, ...t })),
-      results: snaps.flatMap((s, i) => (s.exists() ? [{ id: s.id, ...s.data(), exam: exams[i] }] : [])),
+      results,
     };
   }, [iid, student.id]);
   if (loading) return <Loading />;
   if (error) return <Alert kind="error">{error.message}</Alert>;
   const overall = percent(data.attendance.reduce((n, r) => n + r.present, 0), data.attendance.reduce((n, r) => n + r.absent, 0));
   const scale = scaleOf(institution);
-  const pct = (r) => (r.percent === null ? '—' : <Badge kind={r.percent < 75 ? 'bad' : 'ok'}>{r.percent}%</Badge>);
+  const pct = (r) => (r.percent === null ? '—' : <Badge kind={r.percent < MIN_ATTENDANCE ? 'bad' : 'ok'}>{r.percent}%</Badge>);
   return (
     <>
       <div className="row mb-3 print:hidden"><Button variant="primary" onClick={() => window.print()}>Print / save as PDF</Button></div>

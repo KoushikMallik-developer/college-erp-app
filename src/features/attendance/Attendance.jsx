@@ -6,7 +6,7 @@ import { useCtx } from '../../app/AuthProvider';
 import { ROLES, isWardRole, tcol, tdoc } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
 import { MIN_ATTENDANCE, STATUSES, attendanceAdvice, addDays, attendanceBySubject, attendanceEntries, defaultPeriod, groupByCost, percent, periodChoices, pickMark, planAttendanceWrites, recordKey, toCsv } from '../../lib/calc';
-import { byId, list, namedClasses } from '../../lib/data';
+import { byId, currentClass, list, loadByIds, namedClasses } from '../../lib/data';
 import { searchPeople } from '../../components/SearchPalette';
 import { Alert, Badge, Button, Input, Loading, PageHeader, Select, Switch, Table, Tabs, downloadCsv, useAction, useAsync, linkBtn, linkList } from '../../components/ui';
 
@@ -45,6 +45,7 @@ function StatusButtons({ value, onChange }) {
 }
 
 const PERIODS = [1, 2, 3, 4, 5, 6, 7, 8];
+const NOT_YET = 'Attendance cannot be taken for a future date.';
 
 // Subject, section and teacher; an ended class also says since when, so repeated ones can be told apart.
 const classLabel = (a, teacher = true) => [
@@ -79,7 +80,8 @@ function ClassRegister() {
         <Select label="Period" value={period} onChange={setPicked} options={choices.length ? choices : PERIODS.map((p) => ({ value: String(p), label: String(p) }))} />
       </div>
       {classes.length === 0 && <Alert kind="info">You have no active classes. Ask an admin to assign you to one.</Alert>}
-      {a && date && <Register key={`${a.id}${date}${period}`} a={a} date={date} period={Number(period)} ctx={{ iid, uid }} />}
+      {date > today() && <Alert kind="info">{NOT_YET}</Alert>}
+      {a && date && date <= today() && <Register key={`${a.id}${date}${period}`} a={a} date={date} period={Number(period)} ctx={{ iid, uid }} />}
     </>
   );
 }
@@ -122,7 +124,7 @@ function Register({ a, date, period, ctx }) {
         return {
           cost: 2,
           run: (b) => {
-            const auditId = audit(b, ctx, 'ATTENDANCE_EDIT', 'studentAttendance', ref.id, { key, old, new: next });
+            const auditId = audit(b, ctx, 'ATTENDANCE_EDIT', 'studentAttendance', ref.id, { name: s.studentName, key, old, new: next });
             b.update(ref, { [`records.${key}`]: next, ...stamp, auditId });
           },
         };
@@ -135,16 +137,21 @@ function Register({ a, date, period, ctx }) {
       };
       // The rules allow about 20 lookups per batch and 3 are always used (user, college, assignment): stay at 14.
       const groups = groupByCost(writes, 14);
-      for (let i = 0; i < groups.length; i++) {
-        const batch = writeBatch(db);
-        groups[i].forEach((w) => w.run(batch));
-        if (i === groups.length - 1) batch.set(tdoc(ctx.iid, 'classSessions', `${a.id}_${date}_${period}`), session);
-        await batch.commit();
-      }
-      if (!groups.length) {
-        const batch = writeBatch(db);
-        batch.set(tdoc(ctx.iid, 'classSessions', `${a.id}_${date}_${period}`), session);
-        await batch.commit();
+      try {
+        for (let i = 0; i < groups.length; i++) {
+          const batch = writeBatch(db);
+          groups[i].forEach((w) => w.run(batch));
+          if (i === groups.length - 1) batch.set(tdoc(ctx.iid, 'classSessions', `${a.id}_${date}_${period}`), session);
+          await batch.commit();
+        }
+        if (!groups.length) {
+          const batch = writeBatch(db);
+          batch.set(tdoc(ctx.iid, 'classSessions', `${a.id}_${date}_${period}`), session);
+          await batch.commit();
+        }
+      } catch (e) {
+        reload(); // earlier groups are saved, and the class list may have changed: saving again must start from what is there
+        throw e;
       }
       setPicked({});
       reload();
@@ -212,7 +219,7 @@ function FacultyRegister() {
       </div>
       <Alert kind="error">{error?.message || err}</Alert>
       <Alert kind="ok">{done}</Alert>
-      {loading ? <Loading /> : data && (
+      {date > today() ? <Alert kind="info">{NOT_YET}</Alert> : loading ? <Loading /> : data && (
         <>
           <Table plain
             rows={data.faculty}
@@ -270,11 +277,8 @@ function StudentLookup() {
   const search = useAction();
   const report = useAsync(async () => {
     if (!student) return null;
-    const [docs, subjects] = await Promise.all([
-      list(query(tcol(iid, 'studentAttendance'), where('studentId', '==', student.id))),
-      list(tcol(iid, 'subjects')),
-    ]);
-    return { docs, subjects: byId(subjects) };
+    const docs = await list(query(tcol(iid, 'studentAttendance'), where('studentId', '==', student.id)));
+    return { docs, subjects: await loadByIds(iid, 'subjects', docs.map((d) => d.subjectId)) };
   }, [iid, student?.id]);
 
   const go = (e) => {
@@ -294,7 +298,7 @@ function StudentLookup() {
         <Button variant="primary" type="submit" disabled={search.busy || !text.trim()}>{search.busy ? 'Searching…' : 'Search'}</Button>
       </form>
       <Alert kind="error">{search.error || report.error?.message}</Alert>
-      {found && !student && (found.length === 0 ? <p className="muted">No student found for “{text.trim()}”. Names are matched from the start.</p> : (
+      {found && !student && (found.length === 0 ? <p className="muted">No student found.</p> : (
         <ul className={linkList} style={{ marginBottom: 16 }}>
           {found.map((s) => <li key={s.id}><button type="button" className={linkBtn} onClick={() => setStudent(s)}>{s.name} <span className="muted">{s.enrollmentNumber}</span></button></li>)}
         </ul>
@@ -315,7 +319,7 @@ function StudentLookup() {
               empty="No attendance recorded for this student in this time range."
               columns={[
                 { key: 'subject', label: 'Subject' }, { key: 'present', label: 'Present' }, { key: 'absent', label: 'Absent' }, { key: 'leave', label: 'Leave' },
-                { key: 'percent', label: '%', render: (r) => (r.percent === null ? '—' : <Badge kind={r.percent < 75 ? 'bad' : 'ok'}>{r.percent}%</Badge>) },
+                { key: 'percent', label: '%', render: (r) => (r.percent === null ? '—' : <Badge kind={r.percent < MIN_ATTENDANCE ? 'bad' : 'ok'}>{r.percent}%</Badge>) },
               ]}
             />
           )}
@@ -345,7 +349,7 @@ function Reports() {
       list(query(tcol(iid, 'enrollments'), where('semesterId', '==', a.semesterId), where('sectionId', '==', a.sectionId))),
       list(query(tcol(iid, 'studentAttendance'), where('assignmentId', '==', assignmentId))),
     ]);
-    return { enrollments, docs: byId(docs.map((d) => ({ ...d, id: d.studentId }))) };
+    return { running: a.active, enrollments, docs: byId(docs.map((d) => ({ ...d, id: d.studentId }))) };
   }, [assignmentId]);
 
   const inRange = (k) => keyInRange(k, from, to);
@@ -355,8 +359,10 @@ function Reports() {
       const d = report.data.docs[e.studentId];
       const filtered = { ...d, records: Object.fromEntries(Object.entries(d?.records ?? {}).filter(([k]) => inRange(k))) };
       const t = Object.values(attendanceBySubject([filtered]))[0] ?? { present: 0, absent: 0, leave: 0, percent: null };
-      return { id: e.studentId, enrollmentNumber: e.enrollmentNumber, name: e.studentName, ...t };
+      return { id: e.studentId, enrolled: report.data.running && e.status === 'ACTIVE', enrollmentNumber: e.enrollmentNumber, name: e.studentName, ...t };
     })
+    // A section is used again every year: besides the students of a running class, only those marked in this class belong here.
+    .filter((r) => r.enrolled || r.present + r.absent + r.leave > 0)
     .filter((r) => !find || `${r.enrollmentNumber} ${r.name}`.toLowerCase().includes(find.toLowerCase()))
     .filter((r) => !lowOnly || (r.percent !== null && r.percent < MIN_ATTENDANCE));
 
@@ -383,11 +389,11 @@ function Reports() {
       {report.loading && assignmentId ? <Loading /> : (
         <Table
           rows={rows}
-          empty={assignmentId ? 'No students.' : 'Choose a class to see its report.'}
+          empty={assignmentId ? 'No attendance in this time range.' : 'Choose a class to see its report.'}
           columns={[
             { key: 'enrollmentNumber', label: 'Enrollment no.' }, { key: 'name', label: 'Name' },
             { key: 'present', label: 'Present' }, { key: 'absent', label: 'Absent' }, { key: 'leave', label: 'Leave' },
-            { key: 'percent', label: '%', render: (r) => (r.percent === null ? '—' : <Badge kind={r.percent < 75 ? 'bad' : 'ok'}>{r.percent}%</Badge>) },
+            { key: 'percent', label: '%', render: (r) => (r.percent === null ? '—' : <Badge kind={r.percent < MIN_ATTENDANCE ? 'bad' : 'ok'}>{r.percent}%</Badge>) },
           ]}
         />
       )}
@@ -413,20 +419,21 @@ function MyAttendance() {
   const { iid, profile } = useCtx();
   const [open, setOpen] = useState(null);
   const { data, loading, error } = useAsync(async () => {
-    const [docs, subjects] = await Promise.all([
+    const [docs, now] = await Promise.all([
       list(query(tcol(iid, 'studentAttendance'), where('studentId', '==', profile.studentId))),
-      list(tcol(iid, 'subjects')),
+      currentClass(iid, profile.studentId),
     ]);
-    const S = byId(subjects);
+    const S = await loadByIds(iid, 'subjects', docs.map((d) => d.subjectId)); // only theirs: every student opens this
     const mine = {};
     for (const d of docs) (mine[d.subjectId] ??= []).push(d);
-    return Object.entries(attendanceBySubject(docs)).map(([id, t]) => ({ id, subject: S[id]?.name ?? id, ...t, entries: attendanceEntries(mine[id]) }));
+    return Object.entries(attendanceBySubject(docs)).map(([id, t]) => ({
+      id, subject: S[id]?.name ?? id, ...t, entries: attendanceEntries(mine[id]), earlier: Boolean(now) && mine[id].every((d) => d.semesterId !== now.semesterId),
+    }));
   }, [iid]);
   if (loading) return <Loading />;
   if (error) return <Alert kind="error">{error.message}</Alert>;
-  const present = data.reduce((n, r) => n + r.present, 0);
-  const absent = data.reduce((n, r) => n + r.absent, 0);
-  const overall = percent(present, absent);
+  const counted = data.filter((r) => !r.earlier); // earlier semesters stay listed, but the number on top is about now
+  const overall = percent(counted.reduce((n, r) => n + r.present, 0), counted.reduce((n, r) => n + r.absent, 0));
   const current = data.find((r) => r.id === open);
 
   if (current) {
@@ -436,10 +443,10 @@ function MyAttendance() {
         <div className="card">
           <h2>{current.subject}</h2>
           <p className="muted">
-            {current.percent === null ? 'No percentage yet' : <Badge kind={current.percent < 75 ? 'bad' : 'ok'}>{current.percent}%</Badge>}{' '}
+            {current.percent === null ? 'No percentage yet' : <Badge kind={current.percent < MIN_ATTENDANCE ? 'bad' : 'ok'}>{current.percent}%</Badge>}{' '}
             {current.present} present · {current.absent} absent · {current.leave} leave
           </p>
-          <p className="mb-0"><AdviceLine present={current.present} absent={current.absent} /></p>
+          {!current.earlier && <p className="mb-0"><AdviceLine present={current.present} absent={current.absent} /></p>}
         </div>
         <Table
           rows={current.entries}
@@ -456,11 +463,11 @@ function MyAttendance() {
 
   return (
     <>
-      <div className="card"><div className="text-4xl leading-[1.1] font-semibold tracking-[-1px] tabular-nums">{overall === null ? '—' : `${overall}%`}</div><div className="mt-2 text-xs font-medium text-muted">Overall</div></div>
+      <div className="card"><div className="text-4xl leading-[1.1] font-semibold tracking-[-1px] tabular-nums">{overall === null ? '—' : `${overall}%`}</div><div className="mt-2 text-xs font-medium text-muted">{counted.length < data.length ? 'This semester' : 'Overall'}</div></div>
       {!data.length && <p className="muted">No attendance recorded yet.</p>}
       <div className="mb-[18px] grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-4">
         {data.map((r) => {
-          const low = r.percent !== null && r.percent < 75;
+          const low = r.percent !== null && r.percent < MIN_ATTENDANCE;
           return (
             <button type="button" key={r.id} className="card group m-0 grid w-full cursor-pointer gap-2.5 text-left font-[inherit] text-ink hover:border-brand" onClick={() => setOpen(r.id)}
               aria-label={`${r.subject}, ${r.percent === null ? 'no percentage yet' : `${r.percent} percent`}. Show date by date`}>
@@ -468,7 +475,7 @@ function MyAttendance() {
               <span className={`text-[32px] leading-none font-[650] tracking-[-1px] tabular-nums ${low ? 'text-bad' : 'text-ok'}`}>{r.percent === null ? '—' : `${r.percent}%`}</span>
               <span className="h-1.5 overflow-hidden rounded-full bg-line" aria-hidden="true"><i className={`block h-full rounded-full ${low ? 'bg-bad' : 'bg-ok'}`} style={{ width: `${r.percent ?? 0}%` }} /></span>
               <span className="muted">{r.present} present · {r.absent} absent · {r.leave} leave</span>
-              <AdviceLine present={r.present} absent={r.absent} />
+              {r.earlier ? <span className="muted">Earlier semester</span> : <AdviceLine present={r.present} absent={r.absent} />}
             </button>
           );
         })}

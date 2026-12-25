@@ -4,8 +4,8 @@ import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { ROLES, isWardRole, tcol, tdoc } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
-import { cgpa, checkExam, computeResult, gpa, groupByCost, scaleOf, toCsv, semesterLabels } from '../../lib/calc';
-import { byId, chunk, list, namedClasses, openFilter } from '../../lib/data';
+import { cgpa, checkExam, computeResult, examFrom, gpa, groupByCost, inExam, scaleOf, taughtIn, toCsv, semesterLabels } from '../../lib/calc';
+import { byId, chunk, list, namedClasses, openFilter, publishedResults } from '../../lib/data';
 import ExamSchedule, { paperTime } from './ExamSchedule';
 import { Alert, Badge, Button, Input, Loading, Modal, PageHeader, Select, Table, Textarea, toOptions, downloadCsv, useAction, useAsync, useConfirm, useForm } from '../../components/ui';
 
@@ -60,6 +60,7 @@ function ExamForm({ exam, onClose }) {
   const submit = (e) => {
     e.preventDefault();
     run(async () => {
+      if (values.endDate < values.startDate) throw new Error('The end date is before the start date.');
       const fields = { name: values.name.trim(), type: values.type.trim(), startDate: values.startDate, endDate: values.endDate, updatedAt: serverTimestamp() };
       const ref = exam ? tdoc(iid, 'exams', exam.id) : doc(tcol(iid, 'exams'));
       const batch = writeBatch(db);
@@ -97,28 +98,33 @@ function ExamForm({ exam, onClose }) {
 // on each click would burn the shared daily read quota.
 async function loadSummary(iid, exam) {
   const count = async (q) => (await getCountFromServer(q)).data().count;
-  const [examSubjects, subjects, semester, active, completed, entered] = await Promise.all([
+  const [examSubjects, subjects, semester, active, finished, published, entered] = await Promise.all([
     list(query(tcol(iid, 'examSubjects'), where('examId', '==', exam.id))),
     list(query(tcol(iid, 'subjects'), where('courseId', '==', exam.courseId))),
     getDoc(tdoc(iid, 'semesters', exam.semesterId)),
     count(query(tcol(iid, 'enrollments'), where('semesterId', '==', exam.semesterId), where('status', '==', 'ACTIVE'))),
-    count(query(tcol(iid, 'enrollments'), where('semesterId', '==', exam.semesterId), where('status', '==', 'COMPLETED'))),
+    count(query(tcol(iid, 'enrollments'), where('semesterId', '==', exam.semesterId), where('status', '==', 'COMPLETED'), where('updatedAt', '>=', examFrom(exam)))), // as inExam
+    count(query(tcol(iid, 'results'), where('examId', '==', exam.id))),
     count(query(tcol(iid, 'studentMarks'), where('examId', '==', exam.id))),
   ]);
-  // Only subjects of this exam's semester can be papers: nobody teaches the others here.
-  const ofSemester = subjects.filter((s) => s.semesterNumber === semester.data()?.number);
-  return { examSubjects, subjects: ofSemester, S: byId(ofSemester), students: active + completed, entered };
+  // Only subjects of this exam's department and semester can be papers: nobody teaches the others here.
+  const sem = semester.data() ?? {};
+  const ofSemester = subjects.filter((s) => taughtIn(s, sem, sem));
+  return { examSubjects, subjects: ofSemester, S: byId(ofSemester), students: published || active + finished, entered };
 }
 
 // The full read: every enrollment and every marks record. Only when the admin asks, and when publishing.
 async function loadExam(iid, exam) {
-  const [examSubjects, enrollments, marks, assignments] = await Promise.all([
+  const [examSubjects, enrollments, marks, assignments, results] = await Promise.all([
     list(query(tcol(iid, 'examSubjects'), where('examId', '==', exam.id))),
     list(query(tcol(iid, 'enrollments'), where('semesterId', '==', exam.semesterId))),
     list(query(tcol(iid, 'studentMarks'), where('examId', '==', exam.id))),
     list(query(tcol(iid, 'teachingAssignments'), where('semesterId', '==', exam.semesterId))),
+    list(query(tcol(iid, 'results'), where('examId', '==', exam.id))),
   ]);
-  return { examSubjects, enrollments: enrollments.filter((e) => e.status !== 'WITHDRAWN'), marks, assignments };
+  // Published before and opened again: the students of that time and anyone marked since, not the class that has joined after them.
+  const sat = new Set([...results, ...marks].map((r) => r.studentId));
+  return { examSubjects, enrollments: enrollments.filter(inExam(exam)).filter((e) => !results.length || sat.has(e.studentId)), marks, assignments, results };
 }
 
 function ExamManager({ exam, onChange }) {
@@ -141,6 +147,7 @@ function ExamManager({ exam, onChange }) {
     const s = data.S[values.subjectId];
     const maxMarks = Number(values.maxMarks || s.maxMarks), passMarks = Number(values.passMarks || s.passMarks);
     if (!(maxMarks > 0 && passMarks >= 0 && passMarks <= maxMarks)) throw new Error('Max marks must be more than 0, and pass marks from 0 up to the max marks.');
+    if (values.startTime && values.endTime && values.endTime <= values.startTime) throw new Error('The paper must end after it starts.');
     const batch = writeBatch(db);
     audit(batch, { iid, uid }, 'PAPER_ADDED', 'examSubjects', `${exam.id}_${s.id}`, { name: `${s.name} — ${exam.name}` });
     batch.set(tdoc(iid, 'examSubjects', `${exam.id}_${s.id}`), {
@@ -214,7 +221,7 @@ function ExamManager({ exam, onChange }) {
       });
       // A student who left since the last publish must not keep the old result.
       const keep = new Set(results.map((r) => r.en.studentId));
-      const stale = (await list(query(tcol(iid, 'results'), where('examId', '==', exam.id)))).filter((r) => !keep.has(r.studentId));
+      const stale = fresh.results.filter((r) => !keep.has(r.studentId));
       for (const part of chunk(stale, 450)) {
         const batch = writeBatch(db);
         part.forEach((r) => batch.delete(tdoc(iid, 'results', r.id)));
@@ -231,7 +238,7 @@ function ExamManager({ exam, onChange }) {
         await batch.commit();
       }
       const batch = writeBatch(db);
-      audit(batch, { iid, uid }, 'RESULTS_PUBLISHED', 'exams', exam.id, { students: results.length, removed: stale.length || null });
+      audit(batch, { iid, uid }, 'RESULTS_PUBLISHED', 'exams', exam.id, { name: exam.name, students: results.length, removed: stale.length || null });
       batch.update(tdoc(iid, 'exams', exam.id), { status: 'PUBLISHED', publishedAt: serverTimestamp(), updatedAt: serverTimestamp() });
       await batch.commit();
       onChange();
@@ -251,7 +258,7 @@ function ExamManager({ exam, onChange }) {
   const unpublish = (reason) =>
     action.run(async () => {
       const batch = writeBatch(db);
-      audit(batch, { iid, uid }, 'RESULTS_UNPUBLISHED', 'exams', exam.id, { reason });
+      audit(batch, { iid, uid }, 'RESULTS_UNPUBLISHED', 'exams', exam.id, { name: exam.name, reason });
       batch.update(tdoc(iid, 'exams', exam.id), { status: 'DRAFT', publishedAt: null, updatedAt: serverTimestamp() });
       await batch.commit();
       setReopening(false);
@@ -295,6 +302,7 @@ function ExamManager({ exam, onChange }) {
             {data.students} students × {data.examSubjects.length} papers: <strong>{data.entered}</strong> of {expected} marks entered.{' '}
             <Button small onClick={checkMarks} disabled={action.busy || !expected}>Check for missing marks</Button>
           </p>
+          {!data.students && <p className="muted">Nobody is in this semester. A class that finished it before the exam is not counted.</p>}
           {gaps.length > 0 && (
             <Alert kind="error">
               {gaps.length} marks are missing. Faculty must enter a mark (or mark the student absent) before publishing.
@@ -371,7 +379,7 @@ function AddPaper({ subjects, onSave, onClose }) {
       <form onSubmit={submit}>
         <Alert kind="error">{error}</Alert>
         <div className="form-grid">
-          <Select label="Subject" required options={toOptions(subjects)} {...bind('subjectId')} />
+          <Select label="Subject" required options={toOptions(subjects.map((s) => ({ id: s.id, name: s.code ? `${s.name} (${s.code})` : s.name })))} {...bind('subjectId')} />
           <Input label="Max marks" type="number" hint="blank = subject default" {...bind('maxMarks')} />
           <Input label="Pass marks" type="number" hint="blank = subject default" {...bind('passMarks')} />
           <Input label="Exam date" type="date" hint="optional" {...bind('date')} />
@@ -433,7 +441,7 @@ function MarksSheet({ exam, paper, a, ctx }) {
       list(query(tcol(ctx.iid, 'studentMarks'), where('examSubjectId', '==', paper.id), where('enteredBy', '==', ctx.uid))),
     ]);
     return {
-      roster: enrollments.filter((e) => e.status === 'ACTIVE').sort((x, y) => x.enrollmentNumber.localeCompare(y.enrollmentNumber)),
+      roster: enrollments.filter(inExam(exam)).sort((x, y) => x.enrollmentNumber.localeCompare(y.enrollmentNumber)),
       saved: byId(marks.map((m) => ({ ...m, id: m.studentId }))),
     };
   }, [paper.id, a.id]);
@@ -454,10 +462,16 @@ function MarksSheet({ exam, paper, a, ctx }) {
         if (!v.absent && (v.marks === '' || Number.isNaN(marks) || marks < 0 || marks > paper.maxMarks)) {
           throw new Error(`${s.studentName}: enter marks from 0 to ${paper.maxMarks}, or tick Absent.`);
         }
+        const old = data.saved[s.studentId];
+        if (old && old.marks === marks && !!old.absent === !!v.absent) continue; // typed and put back: not a correction
         const ref = tdoc(ctx.iid, 'studentMarks', `${paper.id}_${s.studentId}`);
-        // A new record costs one rule lookup (the student's enrollment).
-        writes.push(data.saved[s.studentId]
-          ? { cost: 0, run: (b) => b.update(ref, { marks, absent: !!v.absent, updatedAt: serverTimestamp() }) }
+        const shown = (m) => (m.absent ? 'Absent' : m.marks);
+        // cost = rule lookups: a new record checks the enrollment (1); a correction checks its audit entry (exists + existsAfter, 2).
+        writes.push(old
+          ? { cost: 2, run: (b) => {
+            const auditId = audit(b, ctx, 'MARKS_EDIT', 'studentMarks', ref.id, { name: s.studentName, paper: `${paper.subjectName} — ${exam.name}`, old: shown(old), new: shown({ marks, absent: v.absent }) });
+            b.update(ref, { marks, absent: !!v.absent, updatedAt: serverTimestamp(), auditId });
+          } }
           : { cost: 1, run: (b) => b.set(ref, {
             examId: exam.id, examSubjectId: paper.id, assignmentId: a.id, sectionId: a.sectionId, studentId: s.studentId,
             marks, absent: !!v.absent, enteredBy: ctx.uid, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
@@ -486,7 +500,7 @@ function MarksSheet({ exam, paper, a, ctx }) {
       <Alert kind="ok">{done}</Alert>
       <Table plain
         rows={data.roster.map((s) => ({ ...s, id: s.studentId }))}
-        empty="No active students in this section."
+        empty="No students in this section."
         columns={[
           { key: 'enrollmentNumber', label: 'Enrollment no.' },
           { key: 'studentName', label: 'Name' },
@@ -513,13 +527,7 @@ function MarksSheet({ exam, paper, a, ctx }) {
 function MyResults() {
   const { iid, profile, institution } = useCtx();
   const scale = scaleOf(institution);
-  // Rules do not filter: a query that could touch an unpublished result is rejected as a whole.
-  // So read the published exams first, then fetch this student's result for each by its ID.
-  const { data, loading, error } = useAsync(async () => {
-    const exams = await list(query(tcol(iid, 'exams'), where('status', '==', 'PUBLISHED')));
-    const snaps = await Promise.all(exams.map((e) => getDoc(tdoc(iid, 'results', `${e.id}_${profile.studentId}`))));
-    return snaps.flatMap((s, i) => (s.exists() ? [{ id: s.id, ...s.data(), exam: exams[i] }] : []));
-  }, [iid]);
+  const { data, loading, error } = useAsync(() => publishedResults(iid, profile.studentId), [iid]);
   if (loading) return <Loading />;
   if (error) return <Alert kind="error">{error.message}</Alert>;
   if (!data.length) return <Alert kind="info">No results have been published yet.</Alert>;

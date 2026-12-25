@@ -6,10 +6,10 @@ import { useCtx } from '../../app/AuthProvider';
 import { tcol, tdoc } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
 import { academicYear, enrollmentKey, toCsv } from '../../lib/calc';
-import { commitLogin, createLogin, list, sendSetPasswordEmail } from '../../lib/data';
+import { commitLogin, createLogin, emailNewLogin, list } from '../../lib/data';
 import { usePaged } from '../../lib/paged';
-import { Alert, Badge, Button, Input, Modal, PageHeader, SearchBox, Select, StatusFilter, Table, downloadCsv, toOptions, useAction, useAsync, useForm } from '../../components/ui';
-import ImportCsv from '../../components/ImportCsv';
+import { Alert, Badge, Button, Input, Modal, PageHeader, SearchBox, Select, StatusFilter, Table, downloadCsv, toOptions, useAction, useAsync, useForm, useToast } from '../../components/ui';
+import ImportCsv, { LoginLimits } from '../../components/ImportCsv';
 import { useRemovePerson } from '../../lib/remove';
 import { EditStudent, departmentsOf, joinable } from './StudentDetail';
 import Promote from './Promote';
@@ -78,7 +78,7 @@ export default function Students() {
 export const csvYearHint = (e) => (e?.message?.startsWith('Academic year') ? new Error(`${e.message} In the CSV this is the academicYear column.`) : e);
 
 // Saves one student and, when asked, their login. Shared by the form and the CSV import.
-export async function saveStudent({ iid, uid }, values) {
+export async function saveStudent({ iid, uid }, values, notify) {
   const number = values.enrollmentNumber.trim();
   const key = enrollmentKey(number);
   // Check first: a duplicate must not leave an orphaned Auth account behind.
@@ -115,11 +115,12 @@ export async function saveStudent({ iid, uid }, values) {
     }
     throw err;
   }
-  if (loginUid) await sendSetPasswordEmail(email).catch(() => {});
+  if (loginUid) await emailNewLogin(email, notify);
 }
 
 function CreateStudent({ onClose }) {
   const { iid, uid } = useCtx();
+  const toast = useToast();
   const refs = useAsync(() => joinable(iid), [iid]);
   const { values, bind, set } = useForm({
     enrollmentNumber: '', name: '', email: '', phone: '', admissionDate: '', academicYear: '', departmentId: '', courseId: '', login: true,
@@ -130,7 +131,7 @@ function CreateStudent({ onClose }) {
     e.preventDefault();
     run(async () => {
       if (values.login && !values.email.trim()) throw new Error('Add an email to create a login, or untick the box. You can also add a login later from their profile.');
-      await saveStudent({ iid, uid }, values);
+      await saveStudent({ iid, uid }, values, toast);
       onClose(true);
     });
   };
@@ -171,9 +172,9 @@ function ImportStudents({ onClose }) {
       title="Import students" noun="student" columns={['enrollmentNumber', 'name', 'email', 'phone', 'admissionDate', 'academicYear']}
       sample={['A001', 'Asha Rao', 'asha@example.com', '9999999999', '2026-07-01', '2026-2030']}
       ready={Boolean(values.departmentId && values.courseId)} onClose={onClose}
-      save={(row) => {
+      save={(row, notify) => {
         if (!row.enrollmentNumber || !row.name || !/^\d{4}-\d{2}-\d{2}$/.test(row.admissionDate)) throw new Error('Needs an enrollment number, a name and an admission date like 2026-07-01.');
-        return saveStudent({ iid, uid }, { ...row, departmentId: values.departmentId, courseId: values.courseId, login: values.login })
+        return saveStudent({ iid, uid }, { ...row, departmentId: values.departmentId, courseId: values.courseId, login: values.login }, notify)
           .catch((e) => { throw csvYearHint(e); });
       }}
     >
@@ -185,6 +186,7 @@ function ImportStudents({ onClose }) {
         <input type="checkbox" className="min-h-5 w-5" checked={values.login} onChange={(e) => bind('login').onChange(e.target.checked)} />
         Create a login for rows that have an email
       </label>
+      {values.login && <LoginLimits />}
     </ImportCsv>
   );
 }

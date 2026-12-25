@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Moon, Sun } from 'lucide-react';
+import { MIN_ATTENDANCE } from '../lib/calc';
 import { iconBtn } from './ui';
 
 // Light or dark. The choice is saved on this device; index.html applies it before the page paints.
@@ -38,7 +39,7 @@ export function Ring({ value, label }) {
   const r = 52;
   const c = 2 * Math.PI * r;
   const shown = value ?? 0;
-  const tone = value === null ? 'none' : value >= 90 ? 'great' : value >= 75 ? 'ok' : 'low';
+  const tone = value === null ? 'none' : value >= 90 ? 'great' : value >= MIN_ATTENDANCE ? 'ok' : 'low';
   return (
     <div className="relative size-[140px] flex-none" role="img" aria-label={`${label}: ${value === null ? 'no data yet' : `${value} percent`}`}>
       <svg className="size-full" viewBox="0 0 120 120" aria-hidden="true">
@@ -66,8 +67,8 @@ export function Mascot({ size = 64, mood = 'happy' }) {
 
 export const greeting = (hour = new Date().getHours()) => (hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening');
 
-// Red under 75%, grey when there is no data, solid for today, a softer brand colour for other days.
-const barColor = (b) => (b.pct !== null && b.pct < 75 ? 'bg-bad' : b.pct === null ? 'bg-line' : b.now ? 'bg-brand' : 'bg-[color-mix(in_srgb,var(--brand)_55%,var(--card))]');
+// Red under the minimum, grey when there is no data, solid for today, a softer brand colour for other days.
+const barColor = (b) => (b.pct !== null && b.pct < MIN_ATTENDANCE ? 'bg-bad' : b.pct === null ? 'bg-line' : b.now ? 'bg-brand' : 'bg-[color-mix(in_srgb,var(--brand)_55%,var(--card))]');
 
 // A bar chart of percentages. items: [{ key, label, pct (null = no data), now?, title? }]
 export function Bars({ items, ariaLabel }) {

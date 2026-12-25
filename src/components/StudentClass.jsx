@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
-import { getDoc, query, where } from 'firebase/firestore';
+import { getDoc } from 'firebase/firestore';
 import { useCtx } from '../app/AuthProvider';
-import { classLine, currentEnrollment } from '../lib/calc';
-import { list } from '../lib/data';
-import { tcol, tdoc } from '../lib/tenant';
+import { classLine } from '../lib/calc';
+import { currentClass } from '../lib/data';
+import { tdoc } from '../lib/tenant';
 
 async function loadClass(iid, studentId) {
-  const e = currentEnrollment(await list(query(tcol(iid, 'enrollments'), where('studentId', '==', studentId), where('status', '==', 'ACTIVE'))));
+  const e = await currentClass(iid, studentId);
   if (!e) return '';
   const get = async (collection, id) => (await getDoc(tdoc(iid, collection, id))).data();
   const [course, semester, section] = await Promise.all([get('courses', e.courseId), get('semesters', e.semesterId), get('sections', e.sectionId)]);

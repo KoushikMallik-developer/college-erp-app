@@ -306,6 +306,15 @@ describe('subjects', () => {
     expect(find('subjects', (s) => s.code === 'MA102')).toMatchObject({ maxMarks: 100, passMarks: 40 });
   });
 
+  it('refuses the same name and code twice in one department and semester', async () => {
+    await open('Subjects');
+    await add('Add subject', { ...NEW, Name: 'algebra', Code: 'ma101' });
+    expect(text()).toContain('This subject already exists in this department and semester.');
+    await fill('Semester number', '2');
+    await submit();
+    expect(db.under(c('subjects')).filter((s) => s.code.toLowerCase() === 'ma101')).toHaveLength(2);
+  });
+
   it('cannot move a subject that is taught to another semester', async () => {
     await open('Subjects');
     await click('Edit', row('Algebra'));

@@ -5,14 +5,24 @@ import { useCtx } from '../../app/AuthProvider';
 import { tcol, tdoc, isAdminRole, ROLES } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
 import { addDays, enrollmentKey, overdueDays } from '../../lib/calc';
-import { commitLogin, createAuthUser, list, sendSetPasswordEmail, withCurrentNames } from '../../lib/data';
+import { commitLogin, createAuthUser, emailNewLogin, list, withCurrentNames } from '../../lib/data';
 import { usePaged } from '../../lib/paged';
-import { Alert, Badge, Button, Input, Loading, Modal, PageHeader, Select, Table, Tabs, Textarea, toOptions, useAction, useAsync, useConfirm, useForm } from '../../components/ui';
+import { Alert, Badge, Button, Input, Loading, Modal, PageHeader, Select, Table, Tabs, Textarea, toOptions, useAction, useAsync, useConfirm, useForm, useToast } from '../../components/ui';
 
 const MAX_LOANS = 3; // active loans per student
 const LOAN_DAYS = 14;
 const day = (t) => t?.toDate?.().toLocaleDateString() ?? '';
 const stamps = () => ({ createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+// Titles are saved and searched with a capital first letter, because Firestore compares letters exactly.
+const capital = (title) => title.trim().replace(/^./, (c) => c.toUpperCase());
+// The copy with this accession code in this library, or an error that says why not.
+async function findCopy(iid, libraryId, typed) {
+  const code = typed.trim().toUpperCase();
+  const copy = code.includes('/') ? null : (await getDoc(tdoc(iid, 'bookCopies', code))).data();
+  if (!copy) throw new Error('No copy has that accession code.');
+  if (copy.libraryId !== libraryId) throw new Error('That copy belongs to another library.');
+  return { ...copy, code };
+}
 
 export default function Library() {
   const { iid, uid, role, profile } = useCtx();
@@ -95,6 +105,7 @@ export default function Library() {
 // signs in and works as that library's Library Operator.
 function CreateLibrary({ onClose }) {
   const { iid, uid } = useCtx();
+  const toast = useToast();
   const { values, bind } = useForm({ name: '', email: '' });
   const { busy, error, run } = useAction();
   const submit = (e) => {
@@ -110,7 +121,7 @@ function CreateLibrary({ onClose }) {
         institutionId: iid, role: ROLES.LIBRARIAN, libraryId: ref.id, displayName: email.split('@')[0], email, active: true, auditId, ...stamps(),
       });
       await commitLogin(batch, email);
-      await sendSetPasswordEmail(email).catch(() => {});
+      await emailNewLogin(email, toast);
       onClose(true);
     });
   };
@@ -136,6 +147,7 @@ function CreateLibrary({ onClose }) {
 // and never has two. The old librarian's loans and history stay.
 function ReplaceLibrarian({ lib, onClose }) {
   const { iid, uid } = useCtx();
+  const toast = useToast();
   const { values, bind } = useForm({ email: '' });
   const { busy, error, run } = useAction();
   const submit = (e) => {
@@ -152,7 +164,7 @@ function ReplaceLibrarian({ lib, onClose }) {
       batch.update(doc(db, 'users', lib.librarianUid), { active: false, auditId, updatedAt: serverTimestamp() });
       batch.update(tdoc(iid, 'libraries', lib.id), { librarianEmail: email, librarianUid, updatedAt: serverTimestamp() });
       await commitLogin(batch, email);
-      await sendSetPasswordEmail(email).catch(() => {});
+      await emailNewLogin(email, toast);
       onClose(true);
     });
   };
@@ -178,8 +190,8 @@ function Catalog({ admin, libraryId }) {
   const [text, setText] = useState('');
   const [editing, setEditing] = useState(null); // a book, or {} for a new one
   const [stocking, setStocking] = useState(null);
-  // The server pages and searches the start of the title ("alg" finds "Algebra"); titles are stored as typed, mostly with a capital.
-  const from = text.trim().replace(/^./, (c) => c.toUpperCase());
+  // The server pages and searches the start of the title ("alg" finds "Algebra").
+  const from = capital(text);
   const page = usePaged(() => query(tcol(iid, 'books'), where('libraryId', '==', libraryId), ...(admin ? [] : [where('status', '==', 'ACTIVE')]),
     ...(from ? [where('title', '>=', from), where('title', '<=', `${from}\uf8ff`)] : []), orderBy('title')), [iid, libraryId, admin, from]);
   const { rows, loading, error, reload } = page;
@@ -235,7 +247,7 @@ function BookForm({ book, libraryId, onClose }) {
   const submit = (e) => {
     e.preventDefault();
     run(async () => {
-      const fields = { title: values.title.trim(), author: values.author.trim(), isbn: values.isbn.trim(), category: values.category.trim() };
+      const fields = { title: capital(values.title), author: values.author.trim(), isbn: values.isbn.trim(), category: values.category.trim() };
       const batch = writeBatch(db);
       const ref = isNew ? doc(tcol(iid, 'books')) : tdoc(iid, 'books', book.id);
       audit(batch, { iid, uid }, isNew ? 'BOOK_CREATED' : 'BOOK_UPDATED', 'books', ref.id, { title: fields.title });
@@ -280,7 +292,7 @@ function AddCopies({ book, onClose }) {
       const batch = writeBatch(db);
       list_.forEach((c) => batch.set(tdoc(iid, 'bookCopies', c), { libraryId: book.libraryId, bookId: book.id, status: 'AVAILABLE', ...stamps() }));
       batch.update(tdoc(iid, 'books', book.id), { copies: increment(list_.length), available: increment(list_.length), updatedAt: serverTimestamp() });
-      audit(batch, { iid, uid }, 'COPIES_ADDED', 'books', book.id, { count: list_.length });
+      audit(batch, { iid, uid }, 'COPIES_ADDED', 'books', book.id, { name: book.title, count: list_.length });
       try { await batch.commit(); } catch (err) {
         if (err.code === 'permission-denied') throw new Error('Nothing was added. One of these codes may already exist.');
         throw err;
@@ -336,13 +348,16 @@ function MyLoans() {
   );
 }
 
+const withNames = async (iid, loans) => withCurrentNames(iid, await withCurrentNames(iid, loans, 'books', 'bookId', 'bookTitle', 'title'), 'students', 'studentId', 'studentName');
+
 function Loans({ libraryId, writable }) {
   const { iid, uid, today } = useCtx();
   const [issuing, setIssuing] = useState(false);
+  const [code, setCode] = useState('');
   const page = usePaged(
     () => query(tcol(iid, 'loans'), where('libraryId', '==', libraryId), where('status', '==', 'ACTIVE'), orderBy('issuedAt', 'desc')),
     [iid, libraryId],
-    async (loans) => withCurrentNames(iid, await withCurrentNames(iid, loans, 'books', 'bookId', 'bookTitle', 'title'), 'students', 'studentId', 'studentName'),
+    (loans) => withNames(iid, loans),
   );
   const { loading, error, reload } = page;
   const action = useAction();
@@ -354,17 +369,35 @@ function Loans({ libraryId, writable }) {
       batch.update(tdoc(iid, 'loans', loan.id), { status: 'RETURNED', returnedAt: serverTimestamp(), returnedBy: uid, updatedAt: serverTimestamp() });
       batch.update(tdoc(iid, 'bookCopies', loan.copyId), { status: 'AVAILABLE', loanId: deleteField(), updatedAt: serverTimestamp() });
       batch.update(tdoc(iid, 'books', loan.bookId), { available: increment(1), updatedAt: serverTimestamp() });
-      audit(batch, { iid, uid }, 'BOOK_RETURNED', 'loans', loan.id, { copy: loan.copyId });
+      audit(batch, { iid, uid }, 'BOOK_RETURNED', 'loans', loan.id, { name: loan.bookTitle, copy: loan.copyId, student: loan.studentName });
       try { await batch.commit(); } catch (err) {
         if (err.code === 'permission-denied') { reload(); throw new Error('This loan may already be closed. The list was refreshed.'); }
         throw err;
       }
+      setCode('');
       reload();
     }, 'Book returned.');
+  const askReturn = (l) => confirm.ask({ title: 'Mark as returned?', body: `${l.bookTitle} (${l.copyId}) from ${l.studentName}.`, label: 'Returned', danger: false }, () => giveBack(l));
+  // The copy names its loan, so the desk need not look for it in the list.
+  const returnByCode = (e) => {
+    e.preventDefault();
+    action.run(async () => {
+      const copy = await findCopy(iid, libraryId, code);
+      if (copy.status !== 'ON_LOAN') throw new Error('That copy is not on loan.');
+      const [loan] = await withNames(iid, [{ id: copy.loanId, ...(await getDoc(tdoc(iid, 'loans', copy.loanId))).data() }]);
+      askReturn(loan);
+    });
+  };
 
   return (
     <>
-      {writable && <div className="row"><Button variant="primary" onClick={() => setIssuing(true)}>Issue a book</Button></div>}
+      {writable && (
+        <form className="row mb-3" onSubmit={returnByCode}>
+          <Button variant="primary" onClick={() => setIssuing(true)}>Issue a book</Button>
+          <Input label="Accession code of a returned copy" value={code} onChange={setCode} />
+          <Button type="submit" disabled={action.busy || !code.trim()}>Return</Button>
+        </form>
+      )}
       <Alert kind="error">{error?.message || action.error}</Alert>
       <Alert kind="ok">{action.done}</Alert>
       {loading ? <Loading /> : (
@@ -380,8 +413,7 @@ function Loans({ libraryId, writable }) {
             { key: 'status', label: 'Status', render: (l) => dueBadge(l, today()) },
           ]}
           actions={writable ? (l) => (
-            <Button small disabled={action.busy}
-              onClick={() => confirm.ask({ title: 'Mark as returned?', body: `${l.bookTitle} (${l.copyId}) from ${l.studentName}.`, label: 'Returned', danger: false }, () => giveBack(l))}>Returned</Button>
+            <Button small disabled={action.busy} onClick={() => askReturn(l)}>Returned</Button>
           ) : undefined}
         />
       )}
@@ -399,10 +431,8 @@ function Issue({ libraryId, onClose }) {
   const submit = (e) => {
     e.preventDefault();
     run(async () => {
-      const code = values.code.trim().toUpperCase();
-      const copy = (await getDoc(tdoc(iid, 'bookCopies', code))).data();
-      if (!copy) throw new Error('No copy has that accession code.');
-      if (copy.libraryId !== libraryId) throw new Error('That copy belongs to another library.');
+      const copy = await findCopy(iid, libraryId, values.code);
+      const { code } = copy;
       if (copy.status !== 'AVAILABLE') throw new Error(`That copy is ${copy.status === 'ON_LOAN' ? 'already on loan' : copy.status.toLowerCase()}.`);
       const index = (await getDoc(tdoc(iid, 'enrollmentNumberIndex', enrollmentKey(values.number)))).data();
       if (!index) throw new Error('No student has that enrollment number.');
@@ -420,7 +450,7 @@ function Issue({ libraryId, onClose }) {
       });
       batch.update(tdoc(iid, 'bookCopies', code), { status: 'ON_LOAN', loanId: loanRef.id, updatedAt: serverTimestamp() });
       batch.update(tdoc(iid, 'books', copy.bookId), { available: increment(-1), updatedAt: serverTimestamp() });
-      audit(batch, { iid, uid }, 'BOOK_ISSUED', 'loans', loanRef.id, { copy: code, student: student.name });
+      audit(batch, { iid, uid }, 'BOOK_ISSUED', 'loans', loanRef.id, { name: book.title, copy: code, student: student.name });
       try { await batch.commit(); } catch (err) {
         // The copy changed while we were reading it: another desk got there first.
         if (err.code === 'permission-denied') throw new Error('That copy was just issued somewhere else. Check the loans list.');

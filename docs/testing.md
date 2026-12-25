@@ -1,6 +1,6 @@
 # Testing
 
-Last updated: 2026-12-20. On this date: 462 unit and screen tests and 108 rules tests passed. Every test is listed in [test-catalogue.md](test-catalogue.md).
+Last updated: 2026-12-26. On this date: 513 unit and screen tests and 113 rules tests passed. Every test is listed in [test-catalogue.md](test-catalogue.md).
 
 ## Run
 
@@ -16,11 +16,13 @@ If the rules run says the port is taken, a Java emulator from an earlier run is 
 
 ## Coverage
 
-`npm test` fails when any of lines, statements, functions or branches of `src/` drops under **95%** (set in `vite.config.js`). Measured on 2026-12-20: lines and statements 99.97%, functions 99.07%, branches 95.45%. Branches have little room: new `if`, `?:`, `&&` or `??` paths need tests. The report is printed, and `coverage/index.html` shows each uncovered line.
+`npm test` fails when any of lines, statements, functions or branches of `src/` drops under **95%** (set in `vite.config.js`). Measured on 2026-12-26: lines and statements 99.97%, functions 99%, branches 95.62%. Branches have little room: new `if`, `?:`, `&&` or `??` paths need tests. The report is printed, and `coverage/index.html` shows each uncovered line.
+
+If the report lists every file twice and shows about 50%, the run was started from `c:/...` with a small drive letter. Start it from `C:/...` (PowerShell does this by itself).
 
 Do not lower a threshold or exclude a file to get a green run. Coverage shows that code ran, not that it was checked: assert on what is saved and what is shown.
 
-[.github/workflows/test.yml](../.github/workflows/test.yml) runs `npm test`, the build and the rules tests on every pull request and every push to `master`.
+[.github/workflows/test.yml](../.github/workflows/test.yml) runs `npm test`, the build and the rules tests on every pull request and every push to `master`. The tests need no `.env`: `vite.config.js` gives them a placeholder Firebase key.
 
 ## Kinds of test
 
@@ -39,7 +41,7 @@ Some tests guard the project itself: `backup.test.js` (every collection in the r
 
 | File | Gives |
 |---|---|
-| `app.js` | `setup()`, `show(element, { as, path, route })`, `click`, `fill`, `submit`, `text`, `row`, `dialog`. **Import it before anything from `src/`** |
+| `app.js` | `setup()`, `show(element, { as, path, route })`, `click`, `fill`, `submit`, `text`, `row`, `dialog`, and `afterTyping()` after filling a search box that reads from the server. **Import it before anything from `src/`** |
 | `college.js` | The seeded college. Signed-in ids: `platform`, `admin`, `office`, `teacher`, `student`, `parent`, `librarian`. Today is Monday 2026-09-07 |
 | `firestore.js` | In-memory Firestore: `db.seed`, `db.read`, `db.under`, and `db.failOn({ op, path, message })` to make a call fail |
 | `auth.js` | In-memory Auth |

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { deleteDoc, doc, getDoc, limit, orderBy, query, serverTimestamp, setDoc, where, writeBatch } from 'firebase/firestore';
+import { deleteDoc, doc, getCountFromServer, getDoc, limit, orderBy, query, serverTimestamp, setDoc, where, writeBatch } from 'firebase/firestore';
 import { collection } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
@@ -119,9 +119,12 @@ export default function Calendar() {
 function EventDetail({ e, admin, onClose, onEdit, onDelete }) {
   const { iid, uid, profile } = useCtx();
   const mine = useAsync(async () => (e.rsvp ? (await getDoc(rsvpDoc(iid, e.id, uid))).exists() : false), [e.id]);
-  const going = useAsync(async () => (admin && e.rsvp
-    ? (await list(query(rsvpCol(iid, e.id), limit(200)))).map((r) => r.name)
-    : []), [e.id]);
+  // At most 200 names are read; the number is counted by the server.
+  const going = useAsync(async () => {
+    if (!admin || !e.rsvp) return null;
+    const [people, all] = await Promise.all([list(query(rsvpCol(iid, e.id), limit(200))), getCountFromServer(rsvpCol(iid, e.id))]);
+    return { names: people.map((r) => r.name).join(', '), total: all.data().count, more: all.data().count - people.length };
+  }, [e.id]);
   const action = useAction();
 
   const toggle = () =>
@@ -141,7 +144,7 @@ function EventDetail({ e, admin, onClose, onEdit, onDelete }) {
         <div className="card mt-4 mb-0 bg-soft">
           <p>{mine.data ? 'You are going.' : 'Are you coming?'}</p>
           <Button variant={mine.data ? undefined : 'primary'} disabled={action.busy || mine.loading} onClick={toggle}>{mine.data ? 'I can’t make it' : 'I’m going'}</Button>
-          {admin && going.data && <p className="muted">{going.data.length} going{going.data.length ? `: ${going.data.join(', ')}` : ''}</p>}
+          {going.data && <p className="muted">{going.data.total} going{going.data.names && `: ${going.data.names}`}{going.data.more > 0 && ` and ${going.data.more} more`}</p>}
         </div>
       )}
       <div className="modal-actions">

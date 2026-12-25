@@ -4,13 +4,14 @@ import { useCtx } from '../../app/AuthProvider';
 import { ROLES, isAdminRole, tcol } from '../../lib/tenant';
 import { list, namedClasses } from '../../lib/data';
 import FilePanel from '../../components/FilePanel';
-import { Alert, Loading, PageHeader, Select, toOptions, useAsync } from '../../components/ui';
+import { Alert, Loading, PageHeader, Select, Switch, toOptions, useAsync } from '../../components/ui';
 
 export default function Materials() {
   const { iid, role, uid, profile } = useCtx();
   const [assignmentId, setAssignmentId] = useState('');
+  const [ended, setEnded] = useState(false); // ended classes pile up every year, so an admin reads them only when asked for
   const classesOfRole = async () => {
-    if (isAdminRole(role)) return list(tcol(iid, 'teachingAssignments'));
+    if (isAdminRole(role)) return list(ended ? tcol(iid, 'teachingAssignments') : query(tcol(iid, 'teachingAssignments'), where('active', '==', true)));
     if (role === ROLES.FACULTY) {
       return list(query(tcol(iid, 'teachingAssignments'), where('facultyId', '==', profile.facultyId), where('active', '==', true)));
     }
@@ -20,7 +21,7 @@ export default function Materials() {
       list(query(tcol(iid, 'teachingAssignments'), where('semesterId', '==', e.semesterId), where('sectionId', '==', e.sectionId)))));
     return groups.flat();
   };
-  const { data, loading, error } = useAsync(async () => namedClasses(iid, await classesOfRole()), [iid]);
+  const { data, loading, error } = useAsync(async () => namedClasses(iid, await classesOfRole()), [iid, ended]);
 
   if (loading) return <Loading />;
   if (error) return <Alert kind="error">{error.message}</Alert>;
@@ -32,6 +33,7 @@ export default function Materials() {
       <div className="row mb-3">
         <Select label="Class" value={assignmentId} onChange={setAssignmentId}
           options={toOptions(data.map((x) => ({ id: x.id, name: `${[x.subjectName, x.sectionName].filter(Boolean).join(' · ')} — ${x.facultyName}${x.active ? '' : ' (ended)'}` })))} />
+        {isAdminRole(role) && <Switch label="Include ended classes" checked={ended} onChange={(v) => { setEnded(v); setAssignmentId(''); }} />}
       </div>
       {data.length === 0 && <Alert kind="info">No classes found.</Alert>}
       {a && (

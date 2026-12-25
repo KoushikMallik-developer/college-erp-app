@@ -5,7 +5,7 @@ import { IID, TODAY, act, all, auth, button, buttons, click, db, dialog, field, 
 import App from '../../src/app/App.jsx';
 
 setup();
-const app = async (as, path = '/dashboard') => { const r = await show(h(App), { as, path, gate: false }); await settle(20); return r; };
+const app = async (as, path = '/dashboard') => { const r = await show(h(App), { as, path, gate: false }); await vi.waitFor(async () => { await settle(20); expect(text()).not.toContain('Loading…'); }, 10000); return r; }; // pages load on demand, slowly on a busy machine
 const menu = () => all('aside nav a').map((a) => a.textContent);
 
 describe('sign-in', () => {
@@ -179,11 +179,11 @@ describe('live refresh', () => {
     await p.change(1);
     await p.tick(1000);
     expect(p.seen()).toBe(1);
-    // The next change waits two minutes, to spare the free read quota.
+    // The next change waits ten minutes, to spare the free read quota.
     await p.change(2);
-    await p.tick(60_000);
+    await p.tick(590_000);
     expect(p.seen()).toBe(1);
-    await p.tick(61_000);
+    await p.tick(11_000);
     expect(p.seen()).toBe(2);
     await p.done();
   });
@@ -191,7 +191,7 @@ describe('live refresh', () => {
   it('does not reload a student page, so students do not use up the read quota', async () => {
     const p = await probe('student');
     await p.change(1);
-    await p.tick(121_000);
+    await p.tick(601_000);
     expect(p.seen()).toBe(0);
     await p.done();
   });
@@ -226,6 +226,14 @@ describe('notifications', () => {
     expect(dialog().textContent).toContain('1 request waiting for you'); // still to be done, so it stays
     await click('Close');
     expect(dialog()).toBeNull();
+  });
+
+  it('counts a notice for this role behind newer ones for others', async () => {
+    const note = (i, role) => [`institutions/${IID}/announcements/x${i}`, { title: `N${i}`, status: 'PUBLISHED', audienceRoles: [role], publishedAt: db.Timestamp.fromMillis(Date.now() - 1000 * (10 - i)) }];
+    db.seed(Object.fromEntries([1, 2, 3, 4, 5].map((i) => note(i, 'FACULTY'))));
+    await app('student');
+    await click(bell());
+    expect(text()).toContain('1 new announcement');
   });
 
   it('follows one notice and clears only that one', async () => {

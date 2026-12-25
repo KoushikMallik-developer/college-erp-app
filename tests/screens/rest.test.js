@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Promoting a class, the app entry point, crash reporting, Firebase start-up, paging and the landing page's variants.
 import { describe, expect, it, vi } from 'vitest';
-import { IID, act, auth, click, db, dialog, fill, h, options, setup, settle, show, text } from '../helpers/app.js';
+import { IID, act, afterTyping, auth, click, db, dialog, fill, h, options, setup, settle, show, text } from '../helpers/app.js';
 import Students from '../../src/features/students/Students.jsx';
 import { useState } from 'react';
 import { usePaged, PAGE } from '../../src/lib/paged.js';
@@ -47,6 +47,21 @@ describe('promoting a class', () => {
     expect(db.read(c('enrollments/s1_sem1')).status).toBe('ACTIVE');
   });
 
+  it('warns when the next section still has its own class, and mixes the two only when told again', async () => {
+    db.seed({ [c('enrollments/s9_sem2')]: { studentId: 's9', semesterId: 'sem2', sectionId: 'sec3', status: 'ACTIVE' } });
+    await open();
+    await pick();
+    await click('Promote', dialog());
+    expect(text()).toContain('still has 1 active student. If that is another class, promote it first.');
+    expect(db.read(c('enrollments/s1_sem1')).status).toBe('ACTIVE');
+    db.seed({ [c('enrollments/s8_sem2')]: { studentId: 's8', semesterId: 'sem2', sectionId: 'sec3', status: 'ACTIVE' } });
+    await fill('To', 'sec2');
+    await click('Promote', dialog());
+    await pick();
+    await click('Promote', dialog());
+    expect(db.read(c('enrollments/s1_sem1')).status).toBe('COMPLETED');
+  });
+
   it('refuses a section of the same semester, or when all are placed', async () => {
     await open();
     await fill('From', 'sec1');
@@ -71,6 +86,17 @@ describe('promoting a class', () => {
     await click('Promote a class');
     await fill('From', 'sec1');
     expect(text()).toContain('no other open section');
+  });
+
+  it('says when the students of a section cannot be read', async () => {
+    await open();
+    db.failOn({ op: 'list', path: /enrollments/, message: 'x', code: 'unavailable', times: 1 });
+    await fill('From', 'sec1');
+    expect(dialog().querySelector('[role=alert]')).not.toBeNull();
+    await fill('From', 'sec2');
+    await fill('From', 'sec1');
+    expect(dialog().querySelector('[role=alert]')).toBeNull();
+    expect(text()).toContain('2 active students will move.');
   });
 
   it('shows a failed read', async () => {
@@ -112,6 +138,30 @@ describe('paging a long list', () => {
     expect(text()).toBe(`${PAGE + 2} end`);
     await act(async () => api.reload());
     await settle();
+    expect(text()).toBe(`${PAGE} more`);
+  });
+
+  it('reads once after a pause in the typing, not once a letter', async () => {
+    seed(PAGE);
+    let type;
+    const Search = () => {
+      const [q, setQ] = useState('');
+      type = setQ;
+      const page = usePaged(() => db.query(db.collection(db.getFirestore(), 'institutions', IID, 'things'), db.where('name', '>=', q)), [q]);
+      return h('p', null, page.rows.length);
+    };
+    await show(h(Search));
+    const before = db.reads.length;
+    for (const q of ['n', 'n1', 'n14']) await act(async () => type(q));
+    expect(db.reads.length).toBe(before);
+    await afterTyping();
+    expect(db.reads.length - before).toBe(9); // n14 and n2 to n9, read once
+  });
+
+  it('drops the next part of a list that changed while it was loading', async () => {
+    seed(PAGE + 2);
+    await show(h(Probe));
+    await act(async () => { const more = api.loadMore; api.reload(); await settle(); await more(); });
     expect(text()).toBe(`${PAGE} more`);
   });
 

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The library, the college calendar, and the platform admin's pages (colleges and admins).
 import { describe, expect, it, vi } from 'vitest';
-import { IID, act, all, auth, buttons, click, db, dialog, fill, h, row, setup, show, settle, submit, text } from '../helpers/app.js';
+import { IID, act, afterTyping, all, auth, buttons, click, db, dialog, fill, h, row, setup, show, settle, submit, text } from '../helpers/app.js';
 import { demoCollege } from '../helpers/college.js';
 import Library from '../../src/features/library/Library.jsx';
 import Calendar, { UpcomingEvents } from '../../src/features/calendar/Calendar.jsx';
@@ -89,12 +89,15 @@ describe('library, run by the librarian', () => {
     stock();
     await show(h(Library), as);
     await fill('Search by title (start of the title)', 'nothing like it');
+    await afterTyping();
     expect(text()).toContain('No book matches.');
     await fill('Search by title (start of the title)', 'cal'); // lower case still finds "Calculus"
+    await afterTyping();
     expect(text()).toContain('Calculus');
     await fill('Search by title (start of the title)', '');
+    await afterTyping();
     await click('Add book');
-    await fill('Title', 'Algebra basics');
+    await fill('Title', 'algebra basics'); // saved with a capital, or the search could never find it
     await submit();
     expect(db.under(c('books')).find((b) => b.title === 'Algebra basics')).toMatchObject({ copies: 0, libraryId: 'lib1' });
     await click('Edit', row('Calculus'));
@@ -149,7 +152,7 @@ describe('library, run by the librarian', () => {
       await fill("Student's enrollment number", number);
       await submit();
     };
-    for (const [code, number, message] of [['nope', 'EN001', 'No copy has that'], ['far', 'EN001', 'another library'], ['out', 'EN001', 'already on loan'], ['gone', 'EN001', 'is lost'], ['c1', 'EN999', 'No student has that']]) {
+    for (const [code, number, message] of [['nope', 'EN001', 'No copy has that'], ['a/1', 'EN001', 'No copy has that'], ['far', 'EN001', 'another library'], ['out', 'EN001', 'already on loan'], ['gone', 'EN001', 'is lost'], ['c1', 'EN999', 'No student has that']]) {
       await issue(code, number);
       expect(text()).toContain(message);
     }
@@ -192,6 +195,26 @@ describe('library, run by the librarian', () => {
     expect(db.read(c('loans/x1')).status).toBe('RETURNED');
     expect(text()).toContain('Book returned.');
     expect(audits()).toContain('BOOK_RETURNED');
+  });
+
+  it('takes a book back by its accession code, however far down the list its loan is', async () => {
+    stock();
+    const newer = Array.from({ length: 20 }, (_, i) => [c(`loans/n${i}`), loan({ copyId: `N${i}`, issuedAt: at('2026-09-01') })]);
+    db.seed({ ...Object.fromEntries(newer), [c('loans/x1')]: loan(), [c('bookCopies/C1')]: { libraryId: 'lib1', bookId: 'b1', status: 'ON_LOAN', loanId: 'x1' }, [c('bookCopies/IN')]: { libraryId: 'lib1', bookId: 'b1', status: 'AVAILABLE' } });
+    await show(h(Library), as);
+    await click('Loans');
+    expect(all('td').map((t) => t.textContent)).not.toContain('C1');
+    const bring = async (code) => { await fill('Accession code of a returned copy', code); await submit(); };
+    await bring('nope');
+    expect(text()).toContain('No copy has that');
+    await bring('in');
+    expect(text()).toContain('not on loan');
+    await bring(' c1 ');
+    expect(dialog().textContent).toContain('Calculus (C1) from Aarav Sharma.');
+    await confirmWith('Returned');
+    expect(db.read(c('loans/x1')).status).toBe('RETURNED');
+    expect(db.read(c('bookCopies/C1')).status).toBe('AVAILABLE');
+    expect(text()).toContain('Book returned.');
   });
 
   it('shows failed reads of books and loans', async () => {
@@ -256,6 +279,14 @@ describe('calendar', () => {
     expect(audits()).toEqual(expect.arrayContaining(['EVENT_CREATED', 'EVENT_UPDATED', 'EVENT_DELETED']));
     await click('Add event');
     await click('Cancel', dialog());
+  });
+
+  it('counts every sign-up, also beyond the names it lists', async () => {
+    db.seed({ [c('calendarEvents/e1')]: event('Fest', { rsvp: true }), ...Object.fromEntries(Array.from({ length: 203 }, (_, i) => [c(`calendarEvents/e1/rsvps/u${i}`), { name: `P${i}` }])) });
+    await show(h(Calendar));
+    await click('Fest');
+    expect(dialog().textContent).toContain('203 going: P0');
+    expect(dialog().textContent).toContain('and 3 more');
   });
 
   it('moves between months and lists a crowded day', async () => {

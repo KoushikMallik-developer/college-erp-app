@@ -154,6 +154,10 @@ describe('timetable, by an admin', () => {
     expect(week).toHaveLength(5);
     expect(db.read(c('timetableSlots/t1'))).toBeUndefined();
     expect(week.every((s) => s.startTime && s.room)).toBe(true);
+    const logged = db.under(c('auditLogs')).filter((a) => a.action === 'TIMETABLE_GENERATED');
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toMatchObject({ entityId: 'sec1', metadata: { removed: 2, planned: 5 } });
+    expect(logged[0].metadata.name).toContain('Section A');
     expect(db.paths(c('timetableLocks')).length).toBeGreaterThanOrEqual(15);
   });
 
@@ -176,6 +180,7 @@ describe('timetable, by an admin', () => {
     await admin();
     await click('Generate automatically');
     await fill('Rooms', 'R101');
+    await fill('College ends', '10:30'); // two periods, both already timed by the section
     await submit();
     db.failOn({ path: /timetableLocks/, times: 1 });
     await click('Save timetable', dialog());
@@ -191,6 +196,14 @@ describe('timetable, for teachers and students', () => {
     await show(h(Timetable), { as: 'teacher' });
     expect(text()).toContain('Algebra');
     expect(text()).not.toContain('Physics');
+  });
+  it('shows each class at its own time, with its section, when sections keep different times', async () => {
+    db.seed({ [c('timetableSlots/t9')]: { facultyId: 'f1', subjectName: 'Geometry', sectionId: 'sec2', dayOfWeek: 2, period: 1, startTime: '14:00', endTime: '14:50', room: 'R9' } });
+    await show(h(Timetable), { as: 'teacher' });
+    const [head, mon, tue] = [...all('tbody tr')[0].children].map((x) => x.textContent);
+    expect(head).toBe('1');
+    expect(mon).toMatch(/Algebra.*Section A.*10:00–10:50/);
+    expect(tue).toMatch(/Geometry.*Section B.*14:00–14:50/);
   });
   it('shows a student their section week', async () => {
     await show(h(Timetable), { as: 'student' });
@@ -225,13 +238,38 @@ describe('class register', () => {
     expect(audits()).not.toContain('ATTENDANCE_EDIT');
   });
 
+  it('is not offered for a day that has not come', async () => {
+    await open();
+    await fill('Date', '2027-09-01');
+    expect(text()).toContain('Attendance cannot be taken for a future date.');
+    expect(buttons('Save attendance')).toHaveLength(0);
+  });
+
+  it('can be saved again after a save that stopped part way', async () => {
+    db.seed(Object.fromEntries(Array.from({ length: 18 }, (_, i) => [c(`enrollments/n${i}_sem1`), { studentId: `n${i}`, studentName: `New ${i}`, enrollmentNumber: `N${i}`, semesterId: 'sem1', sectionId: 'sec1', status: 'ACTIVE' }])));
+    await open();
+    db.failOn({ op: 'set', path: /classSessions/, times: 1 }); // the last group is refused, the first is saved
+    await click('Save attendance');
+    expect(text()).toContain('You are not allowed to do that');
+    const key = `d${TODAY.replaceAll('-', '')}_1`;
+    const saved = db.under(c('studentAttendance')).filter((d) => d.records[key]).map((d) => d.id);
+    expect(saved.length).toBeGreaterThan(0);
+    expect(saved.length).toBeLessThan(20);
+    const before = db.log.length;
+    await click('Save attendance');
+    // The rules refuse to create a record that exists, so the second try must leave those alone.
+    expect(db.log.slice(before).filter((w) => w.op === 'set' && saved.some((id) => w.path.endsWith(`/${id}`)))).toEqual([]);
+    expect(db.under(c('studentAttendance')).filter((d) => d.records[key])).toHaveLength(20);
+    expect(text()).toContain('Attendance saved.');
+  });
+
   it('audits a corrected mark', async () => {
     await open();
     await fill('Date', '2026-08-31');
     await click(all('button', row('Aarav Sharma')).find((b) => b.textContent === 'Leave'));
     await click('Save attendance');
     expect(db.read(c('studentAttendance/s1_a1')).records.d20260831_1).toBe('LEAVE');
-    expect(db.under(c('auditLogs')).find((a) => a.action === 'ATTENDANCE_EDIT').metadata).toMatchObject({ old: 'PRESENT', new: 'LEAVE' });
+    expect(db.under(c('auditLogs')).find((a) => a.action === 'ATTENDANCE_EDIT').metadata).toMatchObject({ name: expect.any(String), old: 'PRESENT', new: 'LEAVE' });
     await click('All present');
   });
 
@@ -278,6 +316,8 @@ describe('faculty attendance', () => {
     expect(audits()).toContain('FACULTY_ATTENDANCE_SAVED');
     await fill('Date', '2026-09-01');
     expect(button('Save faculty attendance').disabled).toBe(true);
+    await fill('Date', '2027-09-01'); // a day that has not come
+    expect(buttons('Save faculty attendance')).toHaveLength(0);
   });
 
   it('shows a read error', async () => {
@@ -315,6 +355,19 @@ describe('class reports', () => {
     expect(window.print).toHaveBeenCalled();
   });
 
+  it("leaves out last year's students of the section, but keeps anyone marked in this class", async () => {
+    const left = (id, name) => ({ studentId: id, studentName: name, enrollmentNumber: id, semesterId: 'sem1', sectionId: 'sec1', status: 'COMPLETED' });
+    db.seed({ [c('enrollments/p1_sem1')]: left('p1', 'Last Year'), [c('enrollments/p2_sem1')]: left('p2', 'Moved Up'),
+      [c('studentAttendance/p2_a1')]: { studentId: 'p2', assignmentId: 'a1', subjectId: 'sub1', semesterId: 'sem1', records: { d20260901_1: 'PRESENT' } },
+      [c('teachingAssignments/a9')]: { facultyId: 'f1', facultyName: 'Meera Rao', subjectId: 'sub1', subjectName: 'Old Algebra', sectionId: 'sec1', semesterId: 'sem1', active: false } });
+    await show(h(Attendance));
+    await fill('Class (subject and section)', 'a1');
+    expect(rows().map((r) => ['Aarav', 'Diya', 'Moved Up', 'Last Year'].find((n) => r.includes(n))).sort()).toEqual(['Aarav', 'Diya', 'Moved Up']);
+    await click(document.querySelector('[role=switch]')); // include ended classes
+    await fill('Class (subject and section)', 'a9');
+    expect(text()).toContain('No attendance in this time range.');
+  });
+
   it('shows a read error', async () => {
     await show(h(Attendance));
     db.failOn({ op: 'list', path: /studentAttendance/, message: 'no report' });
@@ -330,7 +383,7 @@ describe('looking up one student', () => {
   it('finds them and shows every subject', async () => {
     await open();
     await search('zzz');
-    expect(text()).toContain('No student found for “zzz”.');
+    expect(text()).toContain('No student found.');
     await search('Aarav');
     await click(all('button', document.body).find((b) => b.textContent.startsWith('Aarav')));
     expect(text()).toContain('Overall attendance');
@@ -343,7 +396,7 @@ describe('looking up one student', () => {
 
 describe('my attendance', () => {
   it('shows a card per subject with advice, then date by date', async () => {
-    db.seed({ [c('studentAttendance/s1_a2')]: { studentId: 's1', assignmentId: 'a2', subjectId: 'sub2', records: { d20260901_2: 'PRESENT', d20260902_2: 'PRESENT', d20260903_2: 'PRESENT', d20260904_2: 'PRESENT', d20260905_2: 'LEAVE' } } });
+    db.seed({ [c('studentAttendance/s1_a2')]: { studentId: 's1', assignmentId: 'a2', subjectId: 'sub2', semesterId: 'sem1', records: { d20260901_2: 'PRESENT', d20260902_2: 'PRESENT', d20260903_2: 'PRESENT', d20260904_2: 'PRESENT', d20260905_2: 'LEAVE' } } });
     await show(h(Attendance), { as: 'student' });
     expect(text()).toContain('Attend the next 2 classes in a row to get back to 75%');
     expect(text()).toContain('You can miss 1 more class and stay above 75%');
@@ -353,8 +406,19 @@ describe('my attendance', () => {
     await click('All subjects');
   });
 
+  it('keeps earlier semesters listed, but the number on top and the advice are about this one', async () => {
+    db.seed({ [c('studentAttendance/s1_old')]: { studentId: 's1', assignmentId: 'old', subjectId: 'sub2', semesterId: 'sem0', records: { d20260301_1: 'ABSENT', d20260302_1: 'ABSENT' } } });
+    await show(h(Attendance), { as: 'student' });
+    expect(text()).toContain('50%This semester');
+    expect(text()).toContain('Earlier semester');
+    expect(text().match(/in a row to get back/g)).toHaveLength(1);
+    await click(all('button').find((b) => b.getAttribute('aria-label')?.startsWith('Physics')));
+    expect(text()).toContain('0 present · 2 absent');
+    expect(text()).not.toContain('in a row to get back');
+  });
+
   it('says when nothing is recorded, when a subject only has leave, and on the last allowed class', async () => {
-    db.seed({ [c('studentAttendance/s1_a1')]: { studentId: 's1', subjectId: 'sub1', records: { d20260901_1: 'PRESENT', d20260902_1: 'PRESENT', d20260903_1: 'PRESENT', d20260904_1: 'ABSENT' } }, [c('studentAttendance/s1_a2')]: { studentId: 's1', subjectId: 'gone', records: { d20260901_2: 'LEAVE' } } });
+    db.seed({ [c('studentAttendance/s1_a1')]: { studentId: 's1', subjectId: 'sub1', semesterId: 'sem1', records: { d20260901_1: 'PRESENT', d20260902_1: 'PRESENT', d20260903_1: 'PRESENT', d20260904_1: 'ABSENT' } }, [c('studentAttendance/s1_a2')]: { studentId: 's1', subjectId: 'gone', semesterId: 'sem1', records: { d20260901_2: 'LEAVE' } } });
     await show(h(Attendance), { as: 'parent' });
     expect(text()).toContain('Do not miss the next class');
     await click(all('button').find((b) => b.getAttribute('aria-label')?.startsWith('gone')));

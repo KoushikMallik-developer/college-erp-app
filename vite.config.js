@@ -20,6 +20,7 @@ export default defineConfig(({ mode }) => ({
   // Rules tests need the Firestore emulator and run through `npm run test:rules`.
   test: {
     environment: 'node', include: ['tests/**/*.test.js'], exclude: ['tests/rules/**', 'node_modules/**'],
+    env: { VITE_FIREBASE_API_KEY: 'test' }, // Firebase refuses to start without a key; GitHub has no .env
     testTimeout: 20000, // the longer screen flows are slow under coverage
     // `npm test` fails when the whole of src/ drops under 95% on any measure.
     coverage: { provider: 'v8', include: ['src/**/*.{js,jsx}'], reporter: ['text', 'html'], thresholds: { lines: 95, statements: 95, functions: 95, branches: 95 } },

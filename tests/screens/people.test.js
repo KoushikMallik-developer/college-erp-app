@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Students and faculty: lists, add, CSV import, edit, deactivate, enroll, promote, report card, parent login, delete.
 import { describe, expect, it, vi } from 'vitest';
-import { IID, all, auth, button, buttons, click, db, dialog, field, fileOf, fill, h, options, pickFile, row, rows, settle, setup, show, submit, text } from '../helpers/app.js';
+import { afterTyping, IID, all, auth, button, buttons, click, db, dialog, field, fileOf, fill, h, options, pickFile, row, rows, settle, setup, show, submit, text } from '../helpers/app.js';
 import Students from '../../src/features/students/Students.jsx';
 import StudentDetail from '../../src/features/students/StudentDetail.jsx';
 import Faculty from '../../src/features/faculty/Faculty.jsx';
@@ -90,7 +90,12 @@ describe('student list', () => {
     expect(text()).toContain('no rows');
     await csv(['enrollmentNumber,name,email,phone,admissionDate,academicYear', ...Array.from({ length: 301 }, (_, i) => `N${i},a,,,2026-07-01,2026-2030`)].join('\n'));
     expect(text()).toContain('at most 300 rows');
-    await pickFile(dialog().querySelector('input[type=file]'), undefined);
+    const input = dialog().querySelector('input[type=file]');
+    let picked = 'x.csv';
+    Object.defineProperty(input, 'value', { configurable: true, get: () => picked, set: (v) => { picked = v; } });
+    await click(input);
+    expect(picked).toBe(''); // so that picking the corrected x.csv again is noticed
+    await pickFile(input, undefined);
     await fill('Course (for every row)', 'B.Sc.');
     await fill('Department (for every row)', 'Mathematics');
     await csv('enrollmentNumber,name,email,phone,admissionDate,academicYear\nA1,Asha,asha@demo.test,9999999999,2026-07-01,2026-2030\nEN001,Again,,,2026-07-01,2026-2030\nA2,No Date,,,soon,2026-2030\nA3,No Year,,,2026-07-01,');
@@ -102,19 +107,24 @@ describe('student list', () => {
     expect(text()).toContain('Needs an enrollment number, a name and an admission date');
     expect(text()).toContain('In the CSV this is the academicYear column.');
     await click(dialog().querySelector('input[type=checkbox]'));
+    await csv('a,b\n1,2'); // the next file replaces the result on screen; the list must reload all the same
     await click('Close', dialog());
     expect(row('Asha')).toBeTruthy();
   });
 
   it('filters by status and number, edits from the list and exports', async () => {
     const names = downloads();
-    db.seed({ [c('students/s3')]: { name: 'Old Boy', enrollmentNumber: 'ZZ9', enrollmentKey: 'ZZ9', status: 'INACTIVE' } });
+    const finished = db.Timestamp.fromMillis(1000);
+    db.seed({ [c('students/s3')]: { name: 'Old Boy', enrollmentNumber: 'ZZ9', enrollmentKey: 'ZZ9', status: 'INACTIVE' },
+      [c('enrollments/s2_sem0')]: { studentId: 's2', studentName: 'Diya Patel', semesterId: 'sem0', status: 'COMPLETED', updatedAt: finished } });
     await students();
     expect(rows().join()).not.toContain('Old Boy');
     await fill('Status', 'INACTIVE');
+    await afterTyping();
     expect(rows().join()).toContain('Old Boy');
     await fill('Status', '');
     await fill('Search by enrollment number', 'en002');
+    await afterTyping();
     expect(rows()).toHaveLength(1);
     await click('Export CSV');
     expect(names).toEqual(['students.csv']);
@@ -123,6 +133,7 @@ describe('student list', () => {
     await submit();
     expect(db.read(c('students/s2')).name).toBe('Diya P. Patel');
     expect(db.read(c('enrollments/s2_sem1')).studentName).toBe('Diya P. Patel');
+    expect(db.read(c('enrollments/s2_sem0'))).toMatchObject({ studentName: 'Diya P. Patel', updatedAt: finished }); // exams go by when they finished
     await click('Promote a class');
     await click('Close', dialog());
   });
@@ -259,7 +270,7 @@ describe('a student profile', () => {
 
   it('prints a report card with attendance, results and CGPA', async () => {
     const result = (marks) => ({ total: marks, maxTotal: 100, percentage: marks, passed: marks >= 40, subjects: [{ name: 'Algebra', marks, maxMarks: 100, passMarks: 40 }, { name: 'Physics', absent: true, marks: 0, maxMarks: 100, passMarks: 40 }] });
-    db.seed({ [c('exams/x1')]: { name: 'Mid term', status: 'PUBLISHED' }, [c('exams/x2')]: { name: 'End term', status: 'PUBLISHED' }, [c('results/x1_s1')]: result(92), [c('results/x2_s1')]: result(30) });
+    db.seed({ [c('exams/x1')]: { name: 'Mid term', semesterId: 'sem1', status: 'PUBLISHED' }, [c('exams/x2')]: { name: 'End term', semesterId: 'sem1', status: 'PUBLISHED' }, [c('results/x1_s1')]: result(92), [c('results/x2_s1')]: result(30) });
     window.print = vi.fn();
     await student();
     await tab('Report card');
@@ -330,6 +341,7 @@ describe('faculty list', () => {
     expect(text()).toContain('1 imported, 1 not imported.');
     await click('Close', dialog());
     await fill('Search by name (start of the name)', 'uma');
+    await afterTyping();
     expect(rows()).toHaveLength(1);
     await click('Export CSV');
     expect(names).toEqual(['faculty.csv']);
@@ -381,6 +393,14 @@ describe('a faculty profile', () => {
     expect(db.read(c('timetableSlots/t1')).facultyName).toBe('Meera R.');
     expect(db.read('users/teacher').displayName).toBe('Meera R.');
     expect(db.under(c('auditLogs')).find((a) => a.action === 'FACULTY_RENAMED').metadata).toMatchObject({ old: 'Meera Rao', oldCode: 'E01', newCode: 'E31' });
+  });
+
+  it('says when the classes cannot be read, not that there are none', async () => {
+    await faculty();
+    db.failOn({ op: 'list', path: /teachingAssignments/, message: 'classes blocked' });
+    await tab('Classes');
+    expect(text()).toContain('classes blocked');
+    expect(text()).not.toContain('No classes assigned');
   });
 
   it('shows classes, the attendance history and documents', async () => {

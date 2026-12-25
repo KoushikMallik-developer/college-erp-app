@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Fees, leave requests and concerns, and homework assignments, for each role that uses them.
 import { describe, expect, it, vi } from 'vitest';
-import { IID, TODAY, act, all, button, buttons, click, db, dialog, field, fill, h, options, settle, setup, show, submit, text } from '../helpers/app.js';
+import { IID, TODAY, act, all, button, buttons, click, db, dialog, field, fill, h, options, row, settle, setup, show, submit, text } from '../helpers/app.js';
 import Fees from '../../src/features/fees/Fees.jsx';
 import Requests from '../../src/features/requests/Requests.jsx';
 import Assignments from '../../src/features/assignments/Assignments.jsx';
@@ -45,6 +45,7 @@ describe('fees', () => {
     await submit();
     expect(db.under(c('fees')).map((f) => f.type).sort()).toEqual(['CHARGE', 'PAYMENT']);
     expect(audits()).toEqual(expect.arrayContaining(['FEE_CHARGED', 'FEE_PAYMENT_RECORDED']));
+    expect(db.under(c('auditLogs')).find((a) => a.action === 'FEE_CHARGED').metadata).toEqual({ name: 'Aarav Sharma', enrollmentNumber: 'EN001', amount: 1200.5 });
     expect(text()).toContain('1,000.50');
     await click('Add a charge');
     await click('Cancel', dialog());
@@ -72,6 +73,7 @@ describe('fees', () => {
     db.seed({ [c('fees/x1')]: fee('CHARGE', 500), [c('fees/x2')]: fee('PAYMENT', 100) });
     await click('Who owes fees');
     expect(text()).toContain('400');
+    expect(text()).toContain('EN001'); // two students can share a name
     const save = spyDownload();
     await click('Export CSV');
     expect(save).toHaveBeenCalled();
@@ -239,6 +241,7 @@ describe('assignments, set by a teacher or admin', () => {
     db.seed({
       [c('tasks/k1')]: task(),
       [c('tasks/k2')]: task({ title: 'Sheet 0', dueDate: '2026-09-02' }),
+      [c('tasks/k3')]: task({ title: 'Last year', dueDate: '2026-02-02' }),
       [c('submissions/k1_s1')]: { taskId: 'k1', studentId: 's1', studentName: 'Old name', url: 'https://drive.example/a', note: '' },
     });
     await show(h(Assignments));
@@ -247,6 +250,9 @@ describe('assignments, set by a teacher or admin', () => {
     expect(dialog().textContent).toContain('1 handed in, 1 not yet');
     expect(dialog().textContent).toContain('Aarav Sharma');
     expect(dialog().textContent).toContain('Diya Patel');
+    await click('Close', dialog());
+    await click('Hand-ins', row('Last year'));
+    expect(dialog().textContent).toContain('0 handed in. Due 2026-02-02.'); // nobody of this class was there then
     await click('Close', dialog());
     db.failOn({ op: 'list', path: /submissions/, message: 'hand-ins blocked' });
     await click('Hand-ins');
@@ -264,9 +270,10 @@ describe('assignments, handed in by a student', () => {
   const as = { as: 'student' };
 
   it('hands in a link and replaces it', async () => {
-    db.seed({ [c('tasks/k1')]: task(), [c('tasks/k2')]: task({ title: 'Old sheet', dueDate: '2026-09-02', linkUrl: null, details: '' }) });
+    db.seed({ [c('tasks/k1')]: task(), [c('tasks/k2')]: task({ title: 'Old sheet', dueDate: '2026-09-02', linkUrl: null, details: '' }), [c('tasks/k3')]: task({ title: 'Last year', dueDate: '2026-02-02' }) });
     await show(h(Assignments), as);
     expect(text()).toContain('Overdue');
+    expect(text()).not.toContain('Last year'); // due before they joined the section
     await click(all('tbody tr')[1].querySelector('button'));
     await fill('Link to your work', 'http://no.example');
     await forceSubmit();

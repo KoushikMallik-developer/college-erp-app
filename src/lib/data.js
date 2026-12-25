@@ -1,7 +1,7 @@
-import { collection, getCountFromServer, getDoc, getDocs, limit, query, runTransaction, serverTimestamp, where, writeBatch } from 'firebase/firestore';
+import { collection, documentId, getCountFromServer, getDoc, getDocs, limit, query, runTransaction, serverTimestamp, where, writeBatch } from 'firebase/firestore';
 import { createUserWithEmailAndPassword, deleteUser, sendPasswordResetEmail, signOut } from 'firebase/auth';
 import { auth, db, secondaryAuth } from './firebase';
-import { isOpen, sectionLabels, semesterLabels, slotLocks } from './calc';
+import { currentEnrollment, isOpen, sectionLabels, semesterLabels, slotLocks } from './calc';
 import { tcol, tdoc } from './tenant';
 
 export const list = async (q) => (await getDocs(q)).docs.map((d) => ({ id: d.id, ...d.data() }));
@@ -33,9 +33,29 @@ export async function assertNotTaught(iid, collectionName, id, name) {
   const taught = await taughtSemesters(iid);
   if (semesters.some((s) => taught.has(s.id))) throw stillTaught(name);
 }
+// 30 IDs in one query, the most Firestore takes: every request also pays for two rule lookups. A record that is gone is left out.
+export const loadByIds = async (iid, name, ids) => byId((await Promise.all(chunk([...new Set(ids.filter(Boolean))], 30)
+  .map((part) => list(query(tcol(iid, name), where(documentId(), 'in', part)))))).flat());
+// The enrollment a student is in now, if any.
+export const currentClass = async (iid, studentId) =>
+  currentEnrollment(await list(query(tcol(iid, 'enrollments'), where('studentId', '==', studentId), where('status', '==', 'ACTIVE'))));
+// Their attendance in this semester: a good earlier one must not hide that they are under 75% now. Someone in no class sees it all.
+// shortcut: for someone repeating a semester, last year's marks in it still count. Compare with enrolledAt if a college needs that.
+export async function semesterAttendance(iid, studentId) {
+  const now = await currentClass(iid, studentId);
+  return list(query(tcol(iid, 'studentAttendance'), where('studentId', '==', studentId), ...(now ? [where('semesterId', '==', now.semesterId)] : [])));
+}
+// A student's published results, each with its exam. Asks only about the semesters they were enrolled in: on results day every
+// student opens this. Rules do not filter: a query that could touch an unpublished result is refused as a whole, so each is read by its ID.
+export async function publishedResults(iid, studentId) {
+  const semesters = (await list(query(tcol(iid, 'enrollments'), where('studentId', '==', studentId)))).map((e) => e.semesterId);
+  const exams = (await Promise.all(chunk(semesters, 30).map((part) =>
+    list(query(tcol(iid, 'exams'), where('status', '==', 'PUBLISHED'), where('semesterId', 'in', part)))))).flat();
+  const snaps = await Promise.all(exams.map((e) => getDoc(tdoc(iid, 'results', `${e.id}_${studentId}`))));
+  return snaps.flatMap((s, i) => (s.exists() ? [{ id: s.id, ...s.data(), exam: exams[i] }] : []));
+}
 // The same section name exists in every semester, so each class also says which semester its section is in.
 // openOnly drops classes under anything inactive. Reads only what the classes point at: students open these screens too.
-export const loadByIds = async (iid, name, ids) => byId(await Promise.all([...new Set(ids.filter(Boolean))].map(async (id) => ({ id, ...(await getDoc(tdoc(iid, name, id))).data() }))));
 export async function namedClasses(iid, classes, openOnly) {
   const load = (name, ids) => loadByIds(iid, name, ids);
   const sections = await load('sections', classes.map((c) => c.sectionId));
@@ -95,15 +115,15 @@ export async function setSubjectNameOnClasses(iid, subjectId, name, today) {
 // Names are remembered for 10 minutes: these screens reload whenever the college changes, and the free plan counts every read.
 const NAME_MS = 10 * 60_000;
 const nameCache = new Map();
-function currentName(iid, collectionName, id, field) {
+async function currentName(iid, collectionName, id, field) {
   const key = `${iid}/${collectionName}/${id}`;
   let hit = nameCache.get(key);
   if (!hit || Date.now() - hit.at >= NAME_MS) {
     // A refused read (a librarian, once their library is turned off) must not lose the list: the written name stays.
-    hit = { at: Date.now(), name: getDoc(tdoc(iid, collectionName, id)).then((d) => d.data()?.[field], () => undefined) };
+    hit = { at: Date.now(), data: getDoc(tdoc(iid, collectionName, id)).then((d) => d.data(), () => undefined) };
     nameCache.set(key, hit);
   }
-  return hit.name;
+  return (await hit.data)?.[field];
 }
 
 // Requests, loans and fee entries keep the name as it was when written. Screens show today's,
@@ -221,5 +241,8 @@ export async function createLogin(iid, role, email) {
 }
 
 export const sendSetPasswordEmail = (email) => sendPasswordResetEmail(auth, email);
+// The person is saved by now, so a failed email must not look like a failed save; `notify` gets the message instead.
+export const emailNewLogin = (email, notify) => sendSetPasswordEmail(email)
+  .catch(() => notify(`Saved, but the email did not go to ${email}. They can use "Forgot password" on the sign-in page.`));
 
 export const slug = (s) => s.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');

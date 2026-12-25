@@ -5,7 +5,7 @@ import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { tcol, isAdminRole, ROLES } from '../../lib/tenant';
 import { addDays, isOpen, MIN_ATTENDANCE, attendanceAdvice, attendanceBySubject, attendanceStreak, percent } from '../../lib/calc';
-import { list, loadByIds } from '../../lib/data';
+import { list, loadByIds, semesterAttendance } from '../../lib/data';
 import { describeAction } from '../../lib/audit';
 import { Alert, Badge, Loading, PageHeader, useAsync, agendaDate, agendaList } from '../../components/ui';
 import { Bars, Mascot, Ring, greeting } from '../../components/widgets';
@@ -94,7 +94,7 @@ function AdminStats() {
 
 const BADGES = [
   ['First step', 'Your first class is on record', (d) => d.marked > 0],
-  ['Safe zone', 'Attendance of 75% or more', (d) => d.overall !== null && d.overall >= 75],
+  ['Safe zone', `Attendance of ${MIN_ATTENDANCE}% or more`, (d) => d.overall !== null && d.overall >= MIN_ATTENDANCE],
   ['Steady', 'Attendance of 90% or more', (d) => d.overall !== null && d.overall >= 90],
   ['On a roll', 'Five days present in a row', (d) => d.streak >= 5],
 ];
@@ -104,7 +104,7 @@ function ParentHome() {
   const { data, loading, error } = useAsync(async () => {
     const [student, docs] = await Promise.all([
       getDoc(doc(db, 'institutions', iid, 'students', profile.studentId)),
-      has('attendance') ? list(query(tcol(iid, 'studentAttendance'), where('studentId', '==', profile.studentId))) : [],
+      has('attendance') ? semesterAttendance(iid, profile.studentId) : [],
     ]);
     const t = Object.values(attendanceBySubject(docs));
     const present = t.reduce((n, x) => n + x.present, 0), absent = t.reduce((n, x) => n + x.absent, 0);
@@ -119,7 +119,7 @@ function ParentHome() {
         <h1 className="mb-1.5 text-[clamp(22px,3vw,30px)]">{greeting()}, {profile.displayName.split(' ')[0]}</h1>
         <p className="muted mt-0">You are viewing {data.name}'s records.</p>
         {a && <p className={a.ok ? 'text-ok' : 'text-bad'}>{a.ok ? 'Attendance is on track.' : `Attendance is under ${MIN_ATTENDANCE}%. ${data.name} needs to attend the next ${a.need} ${a.need === 1 ? 'class' : 'classes'} in a row.`}</p>}
-        {!a && has('attendance') && <p className="muted">No attendance has been recorded yet.</p>}
+        {!a && has('attendance') && <p className="muted">No attendance has been recorded this semester yet.</p>}
       </div>
       {has('attendance') && <Ring value={data.overall} label="Overall attendance" />}
     </section>
@@ -136,15 +136,12 @@ const TILES = [
 function StudentHome() {
   const { iid, profile, today, has } = useCtx();
   const { data, loading, error } = useAsync(async () => {
-    const [docs, subjects] = await Promise.all([
-      has('attendance') ? list(query(tcol(iid, 'studentAttendance'), where('studentId', '==', profile.studentId))) : [],
-      list(tcol(iid, 'subjects')),
-    ]);
-    const names = Object.fromEntries(subjects.map((s) => [s.id, s.name]));
+    const docs = has('attendance') ? await semesterAttendance(iid, profile.studentId) : [];
+    const S = await loadByIds(iid, 'subjects', docs.map((d) => d.subjectId)); // only theirs: every student opens this page
     const by = attendanceBySubject(docs);
     const t = Object.values(by);
     const sum = (k) => t.reduce((n, x) => n + x[k], 0);
-    const subjectBars = Object.entries(by).map(([id, x]) => ({ key: id, label: names[id] ?? id, pct: x.percent }));
+    const subjectBars = Object.entries(by).map(([id, x]) => ({ key: id, label: S[id]?.name ?? id, pct: x.percent }));
     // Record keys are dYYYYMMDD_period: count every subject's marks that fall on each of the last 7 days.
     const dayBars = Array.from({ length: 7 }, (_, i) => {
       const date = addDays(today(), i - 6), tag = `d${date.replaceAll('-', '')}_`;
@@ -158,7 +155,7 @@ function StudentHome() {
   const low = data.overall !== null && data.overall < MIN_ATTENDANCE;
   const message = data.overall === null ? 'Your attendance will show up here once your teachers take their first register.'
     : data.overall >= 90 ? 'Superstar! Your attendance is brilliant. Keep it going.'
-    : data.overall >= 75 ? 'You are on track. Every class you attend keeps you there.'
+    : data.overall >= MIN_ATTENDANCE ? 'You are on track. Every class you attend keeps you there.'
     : `Careful: you are under ${MIN_ATTENDANCE}%. Attend the next ${data.advice.need} ${data.advice.need === 1 ? 'class' : 'classes'} in a row to get back to ${MIN_ATTENDANCE}%.`;
   return (
     <>
@@ -181,7 +178,7 @@ function StudentHome() {
         <div className="mb-[18px] grid grid-cols-[repeat(auto-fit,minmax(300px,1fr))] gap-4 [&>.card]:mb-0">
           <div className="card">
             <h2>Attendance by subject</h2>
-            <p className="muted">Bars under 75% are marked in red.</p>
+            <p className="muted">Bars under {MIN_ATTENDANCE}% are marked in red.</p>
             <Bars ariaLabel={data.subjectBars.map((b) => `${b.label}: ${b.pct === null ? 'no data' : `${b.pct} percent`}`).join(', ')} items={data.subjectBars} />
           </div>
           <div className="card">
@@ -226,7 +223,7 @@ function FacultySummary() {
     };
     const [{ assigned, S, M, C, D }, mine, requests, sessions] = await Promise.all([
       names(),
-      has('attendance') ? list(query(tcol(iid, 'facultyAttendance'), where('facultyId', '==', profile.facultyId))).catch(() => []) : [],
+      has('attendance') ? list(query(tcol(iid, 'facultyAttendance'), where('facultyId', '==', profile.facultyId), where('date', '>=', month))).catch(() => []) : [],
       has('requests') ? list(query(tcol(iid, 'requests'), where('facultyId', '==', profile.facultyId))).catch(() => []) : [],
       // The chart is optional: if it cannot load (for example its index is still building) the rest still shows.
       has('attendance') ? list(query(tcol(iid, 'classSessions'), where('facultyId', '==', profile.facultyId), where('date', '>=', from))).catch((e) => e) : [],
@@ -238,10 +235,9 @@ function FacultySummary() {
       const where = [course?.name, D[M[s?.semesterId]?.departmentId ?? s?.departmentId ?? course?.departmentId]?.name, M[s?.semesterId]?.name].filter(Boolean);
       return { id: a.id, subject: a.subjectName, section: s?.name ?? '—', where: where.join(' · ') };
     }).sort((x, y) => x.subject.localeCompare(y.subject));
-    const marks = mine.filter((m) => m.date >= month);
-    const count = (s) => marks.filter((m) => m.status === s).length;
+    const count = (s) => mine.filter((m) => m.status === s).length;
     const leaves = requests.filter((r) => r.kind === 'LEAVE' && ['PENDING', 'APPROVED'].includes(r.status) && r.toDate >= today()).sort((x, y) => x.fromDate.localeCompare(y.fromDate));
-    const base = { classes, attendance: { present: count('PRESENT'), absent: count('ABSENT'), leave: count('LEAVE'), marked: marks.length }, leaves };
+    const base = { classes, attendance: { present: count('PRESENT'), absent: count('ABSENT'), leave: count('LEAVE'), marked: mine.length }, leaves };
     if (sessions instanceof Error) return { ...base, chartError: sessions.message };
     const bars = Array.from({ length: 7 }, (_, i) => {
       const date = addDays(today(), i - 6);

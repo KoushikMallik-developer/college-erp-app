@@ -125,12 +125,13 @@ export function EditFaculty({ f, onClose }) {
 
 function Classes({ f }) {
   const { iid } = useCtx();
-  const { data, loading } = useAsync(async () => {
+  const { data, loading, error } = useAsync(async () => {
     const [rows, sections] = await Promise.all([list(query(tcol(iid, 'teachingAssignments'), where('facultyId', '==', f.id))), list(tcol(iid, 'sections'))]);
     const name = Object.fromEntries(sections.map((s) => [s.id, s.name]));
     return rows.map((a) => ({ ...a, section: name[a.sectionId] ?? '—' }));
   }, [iid, f.id]);
   if (loading) return <Loading />;
+  if (error) return <Alert kind="error">{error.message}</Alert>;
   return (
     <Table
       rows={data}

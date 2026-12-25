@@ -172,7 +172,7 @@ service cloud.firestore {
         allow read: if isAdmin(iid) || (isWard(iid) && me().studentId == studentId);
         allow get: if isLibrarian(iid) && libraryOn(iid, me().libraryId);
         allow create: if isAdmin(iid)
-          && request.resource.data.enrollmentKey == request.resource.data.enrollmentNumber.upper().trim()
+          && request.resource.data.enrollmentKey == request.resource.data.enrollmentNumber.upper().trim().replace('/', '-')
           && existsAfter(/databases/$(database)/documents/institutions/$(iid)/enrollmentNumberIndex/$(request.resource.data.enrollmentKey));
         allow update: if isAdmin(iid)
           && request.resource.data.enrollmentNumber == resource.data.enrollmentNumber
@@ -384,6 +384,7 @@ service cloud.firestore {
 
       match /bookCopies/{code} {
         function loanAfter(loanId) { return getAfter(/databases/$(database)/documents/institutions/$(iid)/loans/$(loanId)).data; }
+        allow get: if resource == null && isLibrarian(iid);   // a mistyped code: "no such copy", not "not allowed"
         allow read: if libStaff(iid, resource.data.libraryId);
         allow create: if libOps(iid, request.resource.data.libraryId)
           && request.resource.data.keys().hasOnly(['libraryId', 'bookId', 'status', 'createdAt', 'updatedAt'])
@@ -604,7 +605,8 @@ service cloud.firestore {
           && assignment(resource.data.assignmentId).facultyId == me().facultyId
           && assignment(resource.data.assignmentId).active == true
           && request.resource.data.diff(resource.data).affectedKeys()
-               .hasOnly(['marks', 'absent', 'updatedAt'])
+               .hasOnly(['marks', 'absent', 'updatedAt', 'auditId'])
+          && newAudit(iid, request.resource.data.auditId)
           && exam().status == 'DRAFT'
           && validMarks();
         // An admin can remove a stray or wrong record (the right teacher then re-enters it), while the exam is a draft.

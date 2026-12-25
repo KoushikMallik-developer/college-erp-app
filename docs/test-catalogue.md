@@ -1,6 +1,6 @@
 # Test catalogue
 
-Every test in the repository, by file. All of them passed on 2026-12-21: **470 unit and screen tests** and **109 security rules tests**.
+Every test in the repository, by file. All of them passed on 2026-12-25: **513 unit and screen tests** and **113 security rules tests**.
 
 Do not edit by hand: `npm run docs:tests` rebuilds this file. Run it when you add, rename or remove tests. How to run and write tests: [testing.md](testing.md).
 
@@ -41,7 +41,7 @@ The business rules on missing, blank and odd input: old records without newer fi
 - plans nothing for a course with no length, and names a department without a code by its name
 - imports a subject for a course with no length, and rejects blank numbers
 
-### [tests/calc.test.js](../tests/calc.test.js) — 62
+### [tests/calc.test.js](../tests/calc.test.js) — 64
 
 
 **attendance**
@@ -60,6 +60,7 @@ The business rules on missing, blank and odd input: old records without newer fi
 **keys**
 
 - normalises enrollment numbers and rooms so case differences collide
+- gives an enrollment number with slashes a key that can be a document id
 - uses the college time zone for the calendar date
 - rejects a time zone typo before it is saved
 
@@ -162,6 +163,7 @@ The business rules on missing, blank and odd input: old records without newer fi
 - says submitted, overdue or open
 - writes a student class line, leaving out what is missing
 - takes the enrollment made last as the current one, whatever order they arrive in
+- counts a finished class for an exam only if it was still there when the exam was held or entered
 - offers nothing that is inactive or under something inactive, and ignores any academic year
 - a student academic year is two years in order, tidied to 2025-2029
 - a section is taught the subjects of its own department and semester, and older records match on course
@@ -256,9 +258,10 @@ Every email is already taken in Auth; `gone` is this college's deleted logins fo
 
 - writes only if nobody else saved since the counter was read
 
-### [tests/openclasses.test.js](../tests/openclasses.test.js) — 1
+### [tests/openclasses.test.js](../tests/openclasses.test.js) — 2
 
 - hides classes under an inactive course or department, whatever year an older record names
+- asks for names 30 at a time, each once, and leaves out what is gone
 
 ### [tests/remove.test.js](../tests/remove.test.js) — 4
 
@@ -285,7 +288,7 @@ Every email is already taken in Auth; `gone` is this college's deleted logins fo
 - a bad academic year is refused before any login account is created
 - a CSV year error names the column and every other error keeps its code
 
-### [tests/screens/academics.test.js](../tests/screens/academics.test.js) — 36
+### [tests/screens/academics.test.js](../tests/screens/academics.test.js) — 37
 
 Courses, departments, semesters, sections, subjects and teaching assignments, including the semester review.
 
@@ -324,6 +327,7 @@ Courses, departments, semesters, sections, subjects and teaching assignments, in
 **subjects**
 
 - adds one after checking marks and semester
+- refuses the same name and code twice in one department and semester
 - cannot move a subject that is taught to another semester
 - renames a subject on its classes and timetable
 - imports from CSV, skipping bad and repeated rows
@@ -347,7 +351,7 @@ Courses, departments, semesters, sections, subjects and teaching assignments, in
 - says how many are enrolled when deactivating from the list
 - asks again when the edit form makes it inactive
 
-### [tests/screens/admin.test.js](../tests/screens/admin.test.js) — 26
+### [tests/screens/admin.test.js](../tests/screens/admin.test.js) — 30
 
 Users and the audit log, college settings and backup, profile, announcements, class materials and files.
 
@@ -358,12 +362,14 @@ Users and the audit log, college settings and backup, profile, announcements, cl
 - shows why a login could not be made, and can be closed
 - lets a college admin manage librarians only, and nobody themselves
 - shows the audit log with names instead of ids
+- reaches audit entries older than the newest 100
 - says when a list cannot be read
 
 **college settings**
 
 - saves new details with an audit entry, after checking time zone and grade points
 - downloads one file or the whole backup
+- asks before a download that would use much of the shared daily reads
 - hides what belongs to switched-off features and reports a failed download
 
 **profile**
@@ -383,6 +389,8 @@ Users and the audit log, college settings and backup, profile, announcements, cl
 **announcements**
 
 - publishes, edits, archives, republishes and deletes, each with an audit entry
+- lets an admin reach announcements older than the newest 50
+- shows an admin the read error
 - shows each role only what is meant for it
 - says when there are none, or they cannot be read
 - says there is nothing for a teacher, and shows a read error
@@ -391,12 +399,12 @@ Users and the audit log, college settings and backup, profile, announcements, cl
 **class materials**
 
 - lets a teacher upload to their own running class only
-- lets an admin see ended classes and upload to them
+- lets an admin ask for ended classes and upload to them
 - shows a student the materials of their section, read only
 - says when there are no classes or they cannot be read
 - shows a read error
 
-### [tests/screens/classes.test.js](../tests/screens/classes.test.js) — 27
+### [tests/screens/classes.test.js](../tests/screens/classes.test.js) — 32
 
 The timetable (by hand, one-day changes, automatic) and attendance (register, faculty, reports, a student's own).
 
@@ -416,6 +424,7 @@ The timetable (by hand, one-day changes, automatic) and attendance (register, fa
 **timetable, for teachers and students**
 
 - shows a teacher their own week
+- shows each class at its own time, with its section, when sections keep different times
 - shows a student their section week
 - tells a student without a class
 - shows a read error
@@ -423,6 +432,8 @@ The timetable (by hand, one-day changes, automatic) and attendance (register, fa
 **class register**
 
 - saves a new period for the class, all present by default
+- is not offered for a day that has not come
+- can be saved again after a save that stopped part way
 - audits a corrected mark
 - offers periods 1 to 8 without a timetable, and says when there is no class or student
 - tells a teacher with no classes
@@ -436,6 +447,7 @@ The timetable (by hand, one-day changes, automatic) and attendance (register, fa
 **class reports**
 
 - counts a class over a time range, filters, exports and prints
+- leaves out last year's students of the section, but keeps anyone marked in this class
 - shows a read error
 
 **looking up one student**
@@ -445,11 +457,12 @@ The timetable (by hand, one-day changes, automatic) and attendance (register, fa
 **my attendance**
 
 - shows a card per subject with advice, then date by date
+- keeps earlier semesters listed, but the number on top and the advice are about this one
 - says when nothing is recorded, when a subject only has leave, and on the last allowed class
 - shows an empty and a failed state
 - shows the read error
 
-### [tests/screens/dashboard.test.js](../tests/screens/dashboard.test.js) — 30
+### [tests/screens/dashboard.test.js](../tests/screens/dashboard.test.js) — 34
 
 Each role's home page, the "Your classes today" card and the class-time pop-ups.
 
@@ -464,6 +477,7 @@ Each role's home page, the "Your classes today" card and the class-time pop-ups.
 **a teacher**
 
 - sees classes, own attendance, leave and the week in class
+- reads only this month of their own attendance
 - still sees the page when the optional chart cannot load
 - titles the card by what is switched on
 - shows leave alone when attendance is off
@@ -474,13 +488,14 @@ Each role's home page, the "Your classes today" card and the class-time pop-ups.
 - is praised for high attendance and a streak
 - is told they are on track
 - is warned under the line
+- is not told a good earlier semester makes up for this one, but sees it while in no class
 - is told to wait when nothing is recorded
 - sees a failed read
 
 **a parent**
 
 - sees whether the child is on track
-- sees how many classes are needed
+- sees how many classes are needed this semester
 - sees that nothing is recorded
 - sees a failed read
 
@@ -498,6 +513,11 @@ Each role's home page, the "Your classes today" card and the class-time pop-ups.
 - pops a message as a class starts, once
 - warns ahead and reports changes of the day
 - reports cover to a teacher and the end of a class
+
+**a student home page**
+
+- shows a notice for students behind five newer ones for staff
+- names its subjects without reading every subject of the college
 
 ### [tests/screens/dialogs.test.js](../tests/screens/dialogs.test.js) — 45
 
@@ -555,7 +575,7 @@ Every dialog in the app closes on Escape without saving anything.
 - shows more rows per page
 - shows a student the files their college uploaded, with no way to remove them
 
-### [tests/screens/exams.test.js](../tests/screens/exams.test.js) — 20
+### [tests/screens/exams.test.js](../tests/screens/exams.test.js) — 26
 
 Exams: creating, papers, publishing and unpublishing, marks entry, a student's results and hall ticket.
 
@@ -566,7 +586,8 @@ Exams: creating, papers, publishing and unpublishing, marks entry, a student's r
 - adds a paper, removes it with its marks, then deletes the exam
 - lists what is missing before it allows publishing
 - removes a record entered for the wrong section
-- refuses a paper whose pass marks are above its maximum
+- offers only the subjects of the exam department and semester, with their codes
+- refuses a paper whose pass marks are above its maximum, or that ends before it starts
 - lets an admin remove marks left by a replaced teacher
 - drops the old result of a student who is no longer in the class when publishing again
 - publishes results, exports them, and unpublishes with a reason
@@ -577,10 +598,18 @@ Exams: creating, papers, publishing and unpublishing, marks entry, a student's r
 **marks entry, by a teacher**
 
 - offers only the teacher own papers and saves marks
+- still takes marks after the class was promoted, but not for a withdrawn student
 - offers every section the teacher takes for the subject
 - says when there is no paper for their classes
 - shows failed reads instead of crashing
 - shows a failed roster read
+
+**a semester that the next class uses again**
+
+- does not wait for marks of last year's class, and does not show it to the teacher
+- still counts a class that moved on after the exam was held
+- publishes a corrected old exam again for the students of that time, not for the class there now
+- says why an exam has no students
 
 **a student**
 
@@ -628,7 +657,7 @@ Fees, leave requests and concerns, and homework assignments, for each role that 
 - says when not enrolled
 - shows a failed read
 
-### [tests/screens/people.test.js](../tests/screens/people.test.js) — 30
+### [tests/screens/people.test.js](../tests/screens/people.test.js) — 31
 
 Students and faculty: lists, add, CSV import, edit, deactivate, enroll, promote, report card, parent login, delete.
 
@@ -670,12 +699,13 @@ Students and faculty: lists, add, CSV import, edit, deactivate, enroll, promote,
 
 - deactivates, showing "No teacher" on their classes, and reactivates
 - edits the name everywhere and records the old employee code
+- says when the classes cannot be read, not that there are none
 - shows classes, the attendance history and documents
 - says when they do not exist
 - shows a read error for the profile
 - shows a read error for the history
 
-### [tests/screens/places.test.js](../tests/screens/places.test.js) — 23
+### [tests/screens/places.test.js](../tests/screens/places.test.js) — 25
 
 The library, the college calendar, and the platform admin's pages (colleges and admins).
 
@@ -692,6 +722,7 @@ The library, the college calendar, and the platform admin's pages (colleges and 
 - adds, edits, archives and restores books, and adds copies
 - issues a copy after checking the copy, the student and the limit
 - takes a book back, and copes with a loan already closed
+- takes a book back by its accession code, however far down the list its loan is
 - shows failed reads of books and loans
 
 **library, seen by others**
@@ -702,6 +733,7 @@ The library, the college calendar, and the platform admin's pages (colleges and 
 **calendar**
 
 - lets an admin add, edit and delete events
+- counts every sign-up, also beyond the names it lists
 - moves between months and lists a crowded day
 - shows a failed read instead of crashing
 - lists what is coming up on a dashboard
@@ -721,7 +753,7 @@ The library, the college calendar, and the platform admin's pages (colleges and 
 - lists admins, adds one and changes a password
 - shows a failed read
 
-### [tests/screens/rest.test.js](../tests/screens/rest.test.js) — 11
+### [tests/screens/rest.test.js](../tests/screens/rest.test.js) — 15
 
 Promoting a class, the app entry point, crash reporting, Firebase start-up, paging and the landing page's variants.
 
@@ -730,13 +762,17 @@ Promoting a class, the app entry point, crash reporting, Firebase start-up, pagi
 
 - completes this semester and enrolls everyone in the next
 - leaves students already placed in the target semester
+- warns when the next section still has its own class, and mixes the two only when told again
 - refuses a section of the same semester, or when all are placed
 - counts one student, and says when there is nowhere to go
+- says when the students of a section cannot be read
 - shows a failed read
 
 **paging a long list**
 
 - loads a page, then more, and refreshes only the first page when the college changes
+- reads once after a pause in the typing, not once a letter
+- drops the next part of a list that changed while it was loading
 - reports a failed read
 
 **start-up**
@@ -746,7 +782,7 @@ Promoting a class, the app entry point, crash reporting, Firebase start-up, pagi
 - connects to the emulators, once for the second app too
 - shows the landing page with a contact address and to someone already signed in
 
-### [tests/screens/safety.test.js](../tests/screens/safety.test.js) — 15
+### [tests/screens/safety.test.js](../tests/screens/safety.test.js) — 24
 
 Cases found by a code audit: logins that must not be shared or left behind, exports of every row, double bookings by clock time, long saves split into small ones, and history that must be written.
 
@@ -756,6 +792,11 @@ Cases found by a code audit: logins that must not be shared or left behind, expo
 - never gives two CSV rows with one email the same account
 - removes the new account when its records cannot be saved, so the email works again
 - says the college was created when only the email failed
+
+**a password email that does not go**
+
+- is said for one new login
+- is listed by row after an import, and the row still counts as imported
 
 **long lists and long saves**
 
@@ -767,10 +808,22 @@ Cases found by a code audit: logins that must not be shared or left behind, expo
 **clock time clashes**
 
 - refuses a teacher who is busy at that time under another period number
+- refuses a second class for the section at that time, with another teacher and room
+
+**moving a period that has a one-day change**
+
+- is refused while the change is still to come
+- works when the change is in the past
+
+**failures that must be said**
+
+- when the timetable cannot read its sections
+- when a posted assignment is not deleted
 
 **generating a week**
 
 - keeps a busy teacher out of a period that overlaps in clock time
+- gives a period the time the section already uses for it, and refuses periods that would overlap
 
 **logins kept for a retry**
 
@@ -780,6 +833,7 @@ Cases found by a code audit: logins that must not be shared or left behind, expo
 
 - lets an admin correct the course and department
 - withdraws the old class when a student moves to another course
+- withdraws the old class when only the department changes, but not one that serves every department
 - asks for a department when only the course was changed
 
 **enrolling**
@@ -787,7 +841,7 @@ Cases found by a code audit: logins that must not be shared or left behind, expo
 - offers only the student’s own course and department, and records it
 - is not offered for an inactive student
 
-### [tests/screens/shell.test.js](../tests/screens/shell.test.js) — 34
+### [tests/screens/shell.test.js](../tests/screens/shell.test.js) — 35
 
 Sign-in, the app frame each role gets, live refresh, and the things on every page.
 
@@ -833,6 +887,7 @@ Sign-in, the app frame each role gets, live refresh, and the things on every pag
 **notifications**
 
 - counts what is new, marks it seen and remembers the sound choice
+- counts a notice for this role behind newer ones for others
 - follows one notice and clears only that one
 - tells a student about decided requests and new results of their semester
 - says when the news cannot be checked, and when there is none
@@ -844,14 +899,16 @@ Sign-in, the app frame each role gets, live refresh, and the things on every pag
 - opens from the keyboard, and reports a failed search
 - offers only pages to a student
 
-### [tests/search.test.js](../tests/search.test.js) — 4
+### [tests/search.test.js](../tests/search.test.js) — 7
 
 The prefix queries find nothing here, so only the read of everyone can.
 
 - a surname in the middle of a name is found
 - a fresh result wins over the remembered copy, so a deactivated student drops out
 - an old audit entry names the teacher, not their id
-- does not read all students when the start of the name already gives %i hit(s)
+- does not read all students when the start of the name already gives 1 hit(s)
+- does not read all students when the start of the name already gives 2 hit(s)
+- does not read all students when the start of the name already gives 5 hit(s)
 - once everyone is remembered, a surname also finds people whose name does not start with it
 
 ### [tests/semesters.test.js](../tests/semesters.test.js) — 10
@@ -901,7 +958,7 @@ The prefix queries find nothing here, so only the read of everyone can.
 
 ## Security rules tests (`npm run test:rules`)
 
-### [tests/rules/rules.test.js](../tests/rules/rules.test.js) — 109
+### [tests/rules/rules.test.js](../tests/rules/rules.test.js) — 113
 
 Needs the Firestore emulator: npm run test:rules
 
@@ -949,6 +1006,7 @@ Needs the Firestore emulator: npm run test:rules
 - two entries in one write are refused
 - a replaced teacher loses write access immediately
 - a student reads only their own attendance
+- a student's pages may ask for names in groups, exams by semester, and this semester's attendance and assignments
 - a student can be marked only in the section they are enrolled in
 - a register saves in groups of 14 lookups, 60 students over several batches
 
@@ -958,6 +1016,7 @@ Needs the Firestore emulator: npm run test:rules
 - a new marks record needs a student enrolled in that class
 - another section's teacher cannot write or overwrite marks
 - cannot use a draft exam id to write into a published exam
+- correcting saved marks needs a new audit entry used once
 - marks are locked once the exam is published
 - students see only published results of their own, fetched by id
 - results can be written only while the exam is a draft
@@ -973,6 +1032,7 @@ Needs the Firestore emulator: npm run test:rules
 - saves a slot with its locks, and refuses a clash
 - a slot cannot be moved onto a place another slot holds
 - rejects an enrollment number that collides after normalising
+- accepts an enrollment number with slashes under a key without them, once
 - the enrollment number cannot be changed
 
 **files and audit**
@@ -994,7 +1054,7 @@ Needs the Firestore emulator: npm run test:rules
 - class sessions: only the assigned teacher, with the right id
 - faculty attendance: admins write with the right id and status; faculty cannot
 - college settings: only the super admin, only the allowed fields
-- a 12-student marks batch, 60 mark corrections and a 450-result publish chunk fit the lookup limits
+- a 12-student marks batch, 6 logged mark corrections and a 450-result publish chunk fit the lookup limits
 - replacing a teacher moves the timetable slots, and fails if the new teacher is already booked
 - a faculty rename can update names on slots (a few at a time), assignments, and the login
 - a student rename updates enrollments and the login; deactivation withdraws enrollments
@@ -1032,6 +1092,7 @@ Needs the Firestore emulator: npm run test:rules
 - cannot issue without a loan, to an unknown name, or as a student
 - a return closes the loan and frees the copy together, once
 - the librarian runs the library: adds books, issues and returns; looks up one student but cannot list students
+- a librarian is told a copy does not exist; a student is not, and another library's copy stays closed
 - with no library created, nobody can add books or issue; faculty and students never can
 - an admin creates libraries (several allowed) with the librarian login in the same batch; nobody else can
 - a librarian works only in their own library

@@ -223,10 +223,6 @@ const plainValue = (v) => (typeof v === 'string' || typeof v === 'number' ? v : 
 // What to sort and search a column by: its text(row) if it has one, else the stored value unless render changes what is shown.
 const valueOf = (c, r) => (c.text ? c.text(r) : c.render ? undefined : plainValue(r[c.key]));
 
-// columns: [{ key, label, render?, text? }]. Click a heading to sort; long lists get a filter box and pages.
-// A column with render shows something other than the stored value, so it is sorted and searched only if it gives text(row).
-// plain: no sorting, filter or pages (forms inside rows, such as registers, must show every row).
-// rows is undefined when the load failed; the screen shows the error above, so draw an empty table, not a crash.
 export function Empty({ children }) {
   return <div className="grid justify-items-center gap-2 rounded-md border border-dashed border-field bg-card px-4 py-10 text-center text-muted"><Inbox size={28} /><p className="m-0">{children}</p></div>;
 }
@@ -255,6 +251,10 @@ export const StatusFilter = ({ value, onChange }) => (
 );
 export const hasText = (q, ...cells) => !q.trim() || cells.some((c) => String(c ?? '').toLowerCase().includes(q.trim().toLowerCase()));
 
+// columns: [{ key, label, render?, text? }]. Click a heading to sort; long lists get a filter box and pages.
+// A column with render shows something other than the stored value, so it is sorted and searched only if it gives text(row).
+// plain: no sorting, filter or pages (forms inside rows, such as registers, must show every row).
+// rows is undefined when the load failed; the screen shows the error above, so draw an empty table, not a crash.
 // `plain` shows every row as given (registers and entry sheets). `paged` keeps it plain but 15 rows to a page; `more` and
 // `onMore` are for a list the server hands out in parts: Next on the last page fetches the next part.
 export function Table({ columns, rows = [], empty = 'Nothing here yet.', actions, plain, paged, more, onMore, filter = true }) {
@@ -316,7 +316,7 @@ export function Table({ columns, rows = [], empty = 'Nothing here yet.', actions
         </table>
       </div>
       <Alert kind="error">{at >= last && fetchError}</Alert>
-      {(paged ? shown.length > size || at > 0 || more : !plain && shown.length > Math.min(...SIZES)) && (
+      {(paged ? shown.length > size || at > 0 || more : !plain && (more || shown.length > Math.min(...SIZES))) && (
         <div className="flex flex-wrap items-center justify-end gap-2.5 px-0.5 py-3">
           <span className="muted mr-auto">{shown.length ? `${at * size + 1}–${Math.min(shown.length, at * size + size)} of ${shown.length}${more ? '+' : ''}` : '0 rows'}</span>
           {!plain && (

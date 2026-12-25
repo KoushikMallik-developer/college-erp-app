@@ -35,6 +35,8 @@ describe('users and audit', () => {
     await click('Unblock', row('Nina New'));
     expect(db.read('users/new1').active).toBe(true);
     expect(audits()).toEqual(expect.arrayContaining(['USER_CREATED', 'USER_DEACTIVATED', 'USER_REACTIVATED']));
+    await click(all('[role=tab]')[1]);
+    expect(row('blocked a user').textContent).toContain('User: Nina New');
   });
 
   it('shows why a login could not be made, and can be closed', async () => {
@@ -67,6 +69,18 @@ describe('users and audit', () => {
     expect(row('Someone else').textContent).toMatch(/Faculty: Ravi Iyer.*count: 2/);
     expect(row('Om Office').textContent).toContain('Teaching assignment: Meera Rao');
     await click(all('th button').find((b) => b.textContent.startsWith('When')));
+  });
+
+  it('reaches audit entries older than the newest 100', async () => {
+    const entry = (n) => ({ actorUid: 'admin', action: 'STUDENT_CREATED', entityType: 'students', entityId: 'x', metadata: { name: `N${n}` }, timestamp: db.Timestamp.fromMillis(Date.now() - n) });
+    db.seed(Object.fromEntries(Array.from({ length: 100 }, (_, n) => [c(`auditLogs/n${n}`), entry(n)])));
+    await show(h(Users));
+    await click(all('[role=tab]')[1]);
+    await fill('Filter rows', 'published results'); // the seeded entry, older than all of these
+    expect(text()).toContain('Nothing matches');
+    await click('Next');
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).toContain('published results');
   });
 
   it('says when a list cannot be read', async () => {
@@ -114,6 +128,23 @@ describe('college settings', () => {
     await settle(20);
     expect(names.length).toBeGreaterThan(20);
     expect(text()).toContain(`Downloaded ${names.length - 1} files.`);
+  });
+
+  it('asks before a download that would use much of the shared daily reads', async () => {
+    const names = downloads();
+    db.seed(Object.fromEntries(Array.from({ length: 10001 }, (_, i) => [c(`studentMarks/big${i}`), { marks: 1 }])));
+    await show(h(Settings));
+    const before = db.reads.length;
+    await click('Download everything');
+    expect(dialog().textContent).toContain('one at a time');
+    await click('Cancel');
+    await click('Marks');
+    expect(dialog().textContent).toMatch(/This reads 10.?0\d\d records/);
+    expect(dialog().textContent).not.toContain('one at a time');
+    expect(db.reads.length).toBe(before);
+    expect(names).toEqual([]);
+    await click('Download anyway');
+    expect(names).toEqual([`studentMarks-${TODAY}.csv`]);
   });
 
   it('hides what belongs to switched-off features and reports a failed download', async () => {
@@ -270,6 +301,22 @@ describe('announcements', () => {
     await click('Cancel', dialog());
   });
 
+  it('lets an admin reach announcements older than the newest 50', async () => {
+    db.seed(Object.fromEntries(Array.from({ length: 52 }, (_, i) => [c(`announcements/o${i}`), { title: `Notice-${i}.`, body: 'x', status: 'PUBLISHED', audienceRoles: [], publishedAt: db.Timestamp.fromMillis(1e12 + i * 1000) }])));
+    await show(h(Announcements));
+    expect(text()).not.toContain('Notice-0.');
+    await click('Show older');
+    expect(text()).toContain('Notice-0.');
+    expect(buttons('Show older')).toHaveLength(0);
+  });
+
+  it('shows an admin the read error', async () => {
+    db.failOn({ op: 'list', path: /announcements/, message: 'no access' });
+    await show(h(Announcements));
+    expect(text()).toContain('no access');
+    expect(text()).not.toContain('No announcements yet.');
+  });
+
   it('shows each role only what is meant for it', async () => {
     db.seed({ [c('announcements/n2')]: { title: 'Staff meeting', body: 'x', status: 'PUBLISHED', audienceRoles: ['FACULTY'], publishedAt: db.Timestamp.now() },
       [c('announcements/n3')]: { title: 'Exam forms', body: 'y', status: 'PUBLISHED', audienceRoles: ['STUDENT'], publishedAt: db.Timestamp.now() } });
@@ -307,9 +354,11 @@ describe('class materials', () => {
     expect(buttons('Upload file')).toHaveLength(1);
   });
 
-  it('lets an admin see ended classes and upload to them', async () => {
+  it('lets an admin ask for ended classes and upload to them', async () => {
     db.seed({ [c('teachingAssignments/a9')]: { facultyId: 'f1', facultyName: 'Meera Rao', subjectName: 'Old', sectionId: 'sec2', semesterId: 'sem1', active: false } });
     await show(h(Materials));
+    expect(db.reads.some((p) => p.endsWith('/a9'))).toBe(false);
+    await click(document.querySelector('[role=switch]'));
     await fill('Class', 'a9');
     expect(options('Class').join()).toContain('(ended)');
     expect(buttons('Upload file')).toHaveLength(1);

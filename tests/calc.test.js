@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addDays, forAudience, timeClash, splitPromotion, addDays, overdueDays, toCsv, csvEscape, leaveOverlaps, parseCsv, applyChanges, attendanceAdvice, validLink, taskState, feeBalance, feeDebtors, validAmount, docRows, cgpa, DEFAULT_SCALE, gpa, parseGradeScale, scaleOf, classAlerts, classNow, defaultPeriod, periodChoices, academicYear, currentSlots, sameSubject, pickMark, underParent, sameClassGroup, taughtIn, generateTimetable, nowIn, periodTimes, slotLocks, attendanceBySubject, attendanceEntries, attendanceStreak, checkExam, groupByCost, computeResult, classLine, currentEnrollment, isOpen, enrollmentKey, percent, planAttendanceWrites, loginEmail, recordKey, roomKey, todayIn, validTimeZone } from '../src/lib/calc';
+import { addDays, forAudience, timeClash, splitPromotion, addDays, overdueDays, toCsv, csvEscape, leaveOverlaps, parseCsv, applyChanges, attendanceAdvice, validLink, taskState, feeBalance, feeDebtors, validAmount, docRows, cgpa, DEFAULT_SCALE, gpa, parseGradeScale, scaleOf, classAlerts, classNow, defaultPeriod, periodChoices, academicYear, currentSlots, sameSubject, pickMark, underParent, sameClassGroup, taughtIn, generateTimetable, nowIn, periodTimes, slotLocks, attendanceBySubject, attendanceEntries, attendanceStreak, checkExam, groupByCost, computeResult, classLine, currentEnrollment, inExam, isOpen, enrollmentKey, percent, planAttendanceWrites, loginEmail, recordKey, roomKey, todayIn, validTimeZone } from '../src/lib/calc';
 
 describe('attendance', () => {
   it('excludes leave from the percentage', () => {
@@ -54,6 +54,10 @@ describe('keys', () => {
   it('normalises enrollment numbers and rooms so case differences collide', () => {
     expect(enrollmentKey(' cs-001 ')).toBe(enrollmentKey('CS-001'));
     expect(roomKey(' Room 101 ')).toBe(roomKey('room 101'));
+  });
+
+  it('gives an enrollment number with slashes a key that can be a document id', () => {
+    expect(enrollmentKey('2026/cse/014')).toBe('2026-CSE-014');
   });
 
   it('uses the college time zone for the calendar date', () => {
@@ -415,6 +419,16 @@ it('takes the enrollment made last as the current one, whatever order they arriv
   expect(currentEnrollment([on('sem1', 100), on('sem3', 300), on('sem2', 200)]).id).toBe('sem3');
   expect(currentEnrollment([on('undated'), on('sem1', 100)]).id).toBe('sem1');
   expect(currentEnrollment([])).toBeUndefined();
+});
+
+it('counts a finished class for an exam only if it was still there when the exam was held or entered', () => {
+  const on = (iso) => ({ toMillis: () => Date.parse(iso) });
+  const takes = (e, exam) => inExam({ startDate: '2026-12-01', createdAt: on('2026-11-10'), ...exam })({ status: 'COMPLETED', ...e });
+  expect(takes({ updatedAt: on('2026-01-05') })).toBe(false); // last year's class
+  expect(takes({ updatedAt: on('2026-11-20') })).toBe(true); // moved on before the exam was held
+  expect(takes({ updatedAt: on('2027-01-05') }, { createdAt: on('2027-01-20') })).toBe(true); // the exam was entered late
+  expect(takes({ updatedAt: on('2026-12-20'), status: 'WITHDRAWN' })).toBe(false);
+  expect(takes({ status: 'ACTIVE' })).toBe(true);
 });
 
 it('offers nothing that is inactive or under something inactive, and ignores any academic year', () => {

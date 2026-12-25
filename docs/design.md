@@ -56,4 +56,4 @@ Public: `/` (landing page) and `/login`. Menus are defined in `navFor()` in `src
 1. **Set up a college:** course (with its departments) → approve semesters → add sections → subjects → faculty → teaching assignments → students → enroll → timetable.
 2. **A teacher's day:** dashboard shows the class now → Attendance → pick class, date, period → save.
 3. **Exam:** admin creates exam and papers → teachers enter marks → admin checks gaps and publishes → student sees the result.
-4. **New semester:** Promote a class → end old assignments → assign teachers → generate the timetable.
+4. **New semester:** publish the old exams (an ended assignment can no longer enter marks) → Promote a class, highest semester first → end old assignments → assign teachers → generate the timetable → create the new exams (one created before the old class was promoted counts that class too).

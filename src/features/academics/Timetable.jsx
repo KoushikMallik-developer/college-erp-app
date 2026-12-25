@@ -4,8 +4,8 @@ import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { ROLES, isAdminRole, tcol, tdoc } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
-import { currentEnrollment, currentSlots, generateTimetable, periodTimes, roomKey, sectionLabels, semesterLabels, slotLocks, timeClash, weekdayOf } from '../../lib/calc';
-import { byId, chunk, list, openFilter, removeSlots, sectionClasses } from '../../lib/data';
+import { currentSlots, generateTimetable, periodTimes, roomKey, sectionLabels, semesterLabels, slotLocks, timeClash, weekdayOf } from '../../lib/calc';
+import { byId, chunk, currentClass, list, namedClasses, openFilter, removeSlots, sectionClasses } from '../../lib/data';
 import { Alert, Button, Input, Loading, Modal, PageHeader, Select, Table, toOptions, useAction, useAsync, useForm, checkCls } from '../../components/ui';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -26,8 +26,10 @@ const timesOf = (slots) => Object.fromEntries(slots.filter((s) => s.startTime).m
 const rowsFor = (slots) => Array.from({ length: Math.max(PERIODS.length, ...slots.map((s) => s.period)) }, (_, i) => i + 1);
 const clock = (t) => (t ? `${t[0]}–${t[1]}` : null);
 
-function Grid({ slots, sections, onPick }) {
+function Grid({ slots, onPick }) {
   const times = timesOf(slots);
+  // A teacher's sections can keep different times for one period number; each class then shows its own.
+  const mixed = (p) => slots.some((s) => s.period === p && s.startTime && clock([s.startTime, s.endTime]) !== clock(times[p]));
   const at = (d, p) => slots.filter((s) => s.dayOfWeek === d && s.period === p);
   return (
     <div className="table-wrap">
@@ -38,7 +40,7 @@ function Grid({ slots, sections, onPick }) {
         <tbody>
           {rowsFor(slots).map((p) => (
             <tr key={p}>
-              <th scope="row">{p}{times[p] && <div className="muted">{clock(times[p])}</div>}</th>
+              <th scope="row">{p}{times[p] && !mixed(p) && <div className="muted">{clock(times[p])}</div>}</th>
               {DAYS.map((_, i) => (
                 <td key={i}>
                   {at(i + 1, p).map((s) => (
@@ -46,7 +48,8 @@ function Grid({ slots, sections, onPick }) {
                       {onPick ? (
                         <Button small onClick={() => onPick(s)}>{s.subjectName}</Button>
                       ) : <strong>{s.subjectName}</strong>}
-                      <div className="muted">{s.facultyName}{s.ended && ' (assignment ended)'} · {s.room}{sections ? ` · ${sections[s.sectionId]?.name ?? ''}` : ''}</div>
+                      <div className="muted">{s.facultyName}{s.ended && ' (assignment ended)'} · {s.room}{s.sectionName && ` · ${s.sectionName}`}</div>
+                      {s.startTime && mixed(p) && <div className="muted">{clock([s.startTime, s.endTime])}</div>}
                     </div>
                   ))}
                   {onPick && !at(i + 1, p).length && (
@@ -66,9 +69,9 @@ function MyTimetable({ by }) {
   const { iid, profile } = useCtx();
   const { data, loading, error } = useAsync(async () => {
     if (by === 'faculty') {
-      return { slots: await list(query(tcol(iid, 'timetableSlots'), where('facultyId', '==', profile.facultyId))) };
+      return { slots: await namedClasses(iid, await list(query(tcol(iid, 'timetableSlots'), where('facultyId', '==', profile.facultyId)))) };
     }
-    const sectionId = currentEnrollment(await list(query(tcol(iid, 'enrollments'), where('studentId', '==', profile.studentId), where('status', '==', 'ACTIVE'))))?.sectionId;
+    const sectionId = (await currentClass(iid, profile.studentId))?.sectionId;
     return { slots: sectionId ? await list(query(tcol(iid, 'timetableSlots'), where('sectionId', '==', sectionId))) : [], noClass: !sectionId };
   }, [iid]);
   if (loading) return <Loading />;
@@ -94,6 +97,7 @@ function AdminTimetable() {
     return currentSlots(rows, byId(subjects), byId(faculty), byId(assignments));
   }, [iid, sectionId]);
   if (sections.loading) return <Loading />;
+  if (sections.error) return <Alert kind="error">{sections.error.message}</Alert>;
   return (
     <>
       <div className="row mb-3">
@@ -107,7 +111,7 @@ function AdminTimetable() {
         <Grid slots={slots.data} onPick={(s) => setEditing({ ...s, sectionId, times: timesOf(slots.data) })} />
       )}
       {generating && (
-        <Generate sectionId={sectionId} onClose={(saved) => { setGenerating(false); if (saved) slots.reload(); }} />
+        <Generate sectionId={sectionId} sectionName={sections.data.find((s) => s.id === sectionId)?.label} onClose={(saved) => { setGenerating(false); if (saved) slots.reload(); }} />
       )}
       {editing && (
         <SlotForm
@@ -154,12 +158,17 @@ function SlotForm({ slot, onClose }) {
         room: values.room.trim(), roomKey: roomKey(values.room),
         startTime: times[0], endTime: times[1],
       };
+      // A one-day change keeps its own copy of the day, time and room, so a substitute would still be sent to the old place.
+      if (!isNew && ['dayOfWeek', 'period', 'startTime', 'roomKey', 'assignmentId'].some((k) => slot[k] !== next[k])) {
+        const dates = (await list(query(tcol(iid, 'timetableChanges'), where('slotId', '==', slot.id)))).map((x) => x.date).filter((d) => d >= today()).sort();
+        if (dates.length) throw new Error(`This class has a one-day change on ${dates.join(', ')}. Open "Change for one day", pick that date and press "Back to normal for this date", then edit it here.`);
+      }
       // Locks only compare period numbers, and sections may keep different times.
       // shortcut: checked here, not in the rules, so two admins saving in the same second can still overlap.
-      const booked = await Promise.all([['facultyId', next.facultyId], ['roomKey', next.roomKey]]
+      const booked = await Promise.all([['facultyId', next.facultyId], ['roomKey', next.roomKey], ['sectionId', next.sectionId]]
         .map(([field, value]) => list(query(tcol(iid, 'timetableSlots'), where(field, '==', value)))));
       const taken = booked.flat().find((o) => o.id !== slot.id && o.period !== next.period && timeClash(o, next));
-      if (taken) throw new Error(`The ${taken.facultyId === next.facultyId ? 'teacher' : 'room'} is already booked from ${taken.startTime} to ${taken.endTime} that day.`);
+      if (taken) throw new Error(`The ${taken.facultyId === next.facultyId ? 'teacher' : taken.roomKey === next.roomKey ? 'room' : 'section'} is already booked from ${taken.startTime} to ${taken.endTime} that day.`);
       const slotRef = isNew ? doc(tcol(iid, 'timetableSlots')) : tdoc(iid, 'timetableSlots', slot.id);
       const oldLocks = isNew ? [] : slotLocks(slot);
       const newLocks = slotLocks(next);
@@ -295,7 +304,6 @@ function DayChange({ slot, onClose }) {
   );
 }
 
-// Builds a week for one section from its active teaching assignments, around everything already booked.
 // Why a class could not be placed, as the generator reports it.
 const WHY = {
   teacher: (name) => `${name || 'The teacher'} is already booked in most periods. Move one of those classes or choose fewer classes per week.`,
@@ -303,8 +311,9 @@ const WHY = {
   section: () => "This section's periods are full. Choose fewer classes per week or add a period or a day.",
 };
 
-function Generate({ sectionId, onClose }) {
-  const { iid, today } = useCtx();
+// Builds a week for one section from its active teaching assignments, around everything already booked.
+function Generate({ sectionId, sectionName, onClose }) {
+  const { iid, uid, today } = useCtx();
   const assignments = useAsync(
     () => sectionClasses(iid, sectionId), [iid, sectionId],
   );
@@ -327,8 +336,8 @@ function Generate({ sectionId, onClose }) {
       if (!names.length) throw new Error('Enter at least one room.');
       if (names.some(([key]) => key.includes('/'))) throw new Error('Room names cannot contain "/".');
       if (!values.days.length) throw new Error('Choose at least one day.');
-      const times = periodTimes(values.start, values.end, values.mins);
-      if (!times.length) throw new Error('The college must end after it starts, and a class must be at least 5 minutes and fit in the day.');
+      const asked = periodTimes(values.start, values.end, values.mins);
+      if (!asked.length) throw new Error('The college must end after it starts, and a class must be at least 5 minutes and fit in the day.');
       const requirements = taught.map((a) => ({ id: a.id, facultyId: a.facultyId, perWeek: Number(sessions(a)) })).filter((r) => r.perWeek > 0);
       if (!requirements.length) throw new Error('Give at least one subject some classes per week.');
       const keys = names.map(([key]) => key);
@@ -344,6 +353,11 @@ function Generate({ sectionId, onClose }) {
       const removed = values.clear ? own.filter((x) => !stays.has(x.assignmentId)) : [];
       const gone = new Set(removed.map((x) => x.id));
       const kept = [...all.values()].filter((x) => !gone.has(x.id));
+      // The timetable shows one time per period, so a period this section keeps a class in keeps its time all week.
+      const used = timesOf(kept.filter((x) => x.sectionId === sectionId));
+      const times = asked.map((t, i) => used[i + 1] ?? t);
+      const late = times.findIndex((t, i) => i > 0 && t[0] < times[i - 1][1]);
+      if (late > 0) throw new Error(`Period ${late + 1} (${clock(times[late])}) would start before period ${late} (${clock(times[late - 1])}) ends, because this section's current classes keep their times. Change the college hours or the minutes per class, or tick the box to remove the current timetable first.`);
       const busy = new Set(kept.flatMap(slotLocks));
       // A period with another number can still run at the same clock time.
       kept.forEach((x) => times.forEach(([startTime, endTime], i) => {
@@ -358,8 +372,9 @@ function Generate({ sectionId, onClose }) {
   const save = () =>
     run(async () => {
       const byAssignment = byId(assignments.data);
+      const log = (batch) => audit(batch, { iid, uid }, 'TIMETABLE_GENERATED', 'sections', sectionId, { name: sectionName, removed: plan.remove.length, planned: plan.placements.length });
       // The old week goes first, so its places are free for the new one.
-      await removeSlots(iid, plan.remove, today());
+      await removeSlots(iid, plan.remove, today(), log);
       const items = plan.placements.map((pl) => {
         const a = byAssignment[pl.id];
         return {
@@ -376,6 +391,7 @@ function Generate({ sectionId, onClose }) {
         // A slot needs three lookups in the rules and a batch allows about 20, so five at a time.
         for (const part of chunk(items, 5)) {
           const batch = writeBatch(db);
+          if (!done && !plan.remove.length) log(batch); // otherwise it went with the removed periods
           part.forEach(({ ref, slot }) => {
             slotLocks(slot).forEach((id) => batch.set(tdoc(iid, 'timetableLocks', id), { slotId: ref.id, createdAt: serverTimestamp(), updatedAt: serverTimestamp() }));
             batch.set(ref, { ...slot, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
@@ -401,7 +417,7 @@ function Generate({ sectionId, onClose }) {
     const keptAt = (d, p) => plan.kept.filter((x) => x.dayOfWeek === d && x.period === p);
     const missing = plan.unplaced.reduce((n, u) => n + u.missing, 0);
     return (
-      <Modal wide title="Generate timetable" onClose={busy ? () => {} : () => onClose(false)}>
+      <Modal wide title="Generate timetable" onClose={busy ? () => {} : () => onClose(Boolean(error))}>
         <Alert kind="error">{error}</Alert>
         {skippedNote}
         {plan.unplaced.length > 0 && (

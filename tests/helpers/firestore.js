@@ -4,6 +4,7 @@
 const data = new Map();
 const listeners = new Set();
 const faults = [];
+export const reads = []; // the path of every document a list read returned
 export const log = []; // every write that happened: { op, path, data }
 let auto = 0;
 
@@ -54,7 +55,7 @@ function check(op, path) {
   if (f) { f.times -= 1; throw error(f.code, f.message); }
 }
 
-export function reset() { data.clear(); listeners.clear(); faults.length = 0; log.length = 0; auto = 0; }
+export function reset() { data.clear(); listeners.clear(); faults.length = 0; log.length = 0; reads.length = 0; auto = 0; }
 export const seed = (docs) => Object.entries(docs).forEach(([path, value]) => data.set(path, clone(value)));
 export const read = (path) => data.get(path);
 export const paths = (prefix = '') => [...data.keys()].filter((p) => p.startsWith(prefix)).sort();
@@ -71,7 +72,11 @@ export function doc(parent, ...segments) {
   return ref(join([parent.path, ...segments]));
 }
 
-export const where = (field, op, value) => ({ kind: 'where', field, op, value });
+export const documentId = () => '__name__';
+export const where = (field, op, value) => {
+  if (op === 'in' && (!value.length || value.length > 30)) throw error('invalid-argument', "'in' takes 1 to 30 values"); // as real Firestore does
+  return { kind: 'where', field, op, value };
+};
 export const orderBy = (field, dir = 'asc') => ({ kind: 'orderBy', field, dir });
 export const limit = (n) => ({ kind: 'limit', n });
 export const startAfter = (snapshot) => ({ kind: 'startAfter', snapshot });
@@ -97,7 +102,7 @@ const TESTS = {
 function run(q) {
   const parts = q.constraints ?? [];
   let rows = childrenOf(q.path).map((path) => ({ path, d: data.get(path) }));
-  for (const c of parts.filter((x) => x.kind === 'where')) rows = rows.filter((r) => TESTS[c.op](field(r.d, c.field), c.value));
+  for (const c of parts.filter((x) => x.kind === 'where')) rows = rows.filter((r) => TESTS[c.op](c.field === '__name__' ? r.path.split('/').pop() : field(r.d, c.field), c.value));
   const orders = parts.filter((x) => x.kind === 'orderBy');
   for (const o of orders) rows = rows.filter((r) => field(r.d, o.field) !== undefined);
   if (orders.length) {
@@ -123,6 +128,7 @@ export async function getDoc(r) { check('get', r.path); return snapshot(r.path);
 export async function getDocs(q) {
   check('list', q.path);
   const docs = run(q).map((r) => snapshot(r.path));
+  reads.push(...docs.map((d) => d.ref.path));
   return { docs, size: docs.length, empty: !docs.length, forEach: (f) => docs.forEach(f) };
 }
 export async function getCountFromServer(q) {

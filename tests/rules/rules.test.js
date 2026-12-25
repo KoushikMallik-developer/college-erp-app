@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
 import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';
-import { Bytes, collection, deleteDoc, doc, getDoc, getDocs, orderBy, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
+import { Bytes, collection, deleteDoc, doc, documentId, getDoc, getDocs, orderBy, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
 import { DATASETS } from '../../src/lib/backup';
 
 let env;
@@ -326,6 +326,17 @@ describe('attendance', () => {
     await assertFails(getDocs(query(collection(as('stu2'), ...P('c1', 'studentAttendance')), where('studentId', '==', 's1'))));
   });
 
+  it("a student's pages may ask for names in groups, exams by semester, and this semester's attendance and assignments", async () => {
+    const ask = (uid, name, ...by) => getDocs(query(collection(as(uid), ...P('c1', name)), ...by));
+    await assertSucceeds(ask('stu1', 'subjects', where(documentId(), 'in', ['sub1', 'gone'])));
+    await assertFails(ask('ca2', 'subjects', where(documentId(), 'in', ['sub1', 'gone']))); // another college
+    await assertSucceeds(ask('stu1', 'enrollments', where('studentId', '==', 's1')));
+    await assertSucceeds(ask('stu1', 'exams', where('status', '==', 'PUBLISHED'), where('semesterId', 'in', ['sem1', 'sem2'])));
+    await assertSucceeds(ask('stu1', 'studentAttendance', where('studentId', '==', 's1'), where('semesterId', '==', 'sem1')));
+    await assertFails(ask('stu2', 'studentAttendance', where('studentId', '==', 's1'), where('semesterId', '==', 'sem1')));
+    await assertSucceeds(ask('stu1', 'tasks', where('sectionId', '==', 'sec1'), where('dueDate', '>=', '2026-09-01')));
+  });
+
   it('a student can be marked only in the section they are enrolled in', async () => {
     await env.withSecurityRulesDisabled(async (ctx) => {
       await setDoc(doc(ctx.firestore(), ...P('c1', 'enrollments', 's3_sem1')), { studentId: 's3', sectionId: 'sec2', semesterId: 'sem1', status: 'ACTIVE' });
@@ -375,7 +386,6 @@ describe('marks and results', () => {
   it('another section\'s teacher cannot write or overwrite marks', async () => {
     await assertFails(setDoc(markRef(as('fac2')), marks({ enteredBy: 'fac2' })));
     await env.withSecurityRulesDisabled((ctx) => setDoc(markRef(ctx.firestore()), marks()));
-    await assertFails(updateDoc(markRef(as('fac2')), { marks: 10 }));
   });
 
   it('cannot use a draft exam id to write into a published exam', async () => {
@@ -383,10 +393,26 @@ describe('marks and results', () => {
     await assertFails(setDoc(markRef(as('fac1'), 'es2_s1'), marks({ examId: 'e2', examSubjectId: 'es2' })));
   });
 
+  const correct = (uid, id, log = true) => {
+    const db = as(uid);
+    const b = writeBatch(db);
+    if (log) b.set(doc(db, ...P('c1', 'auditLogs', id)), { actorUid: uid, timestamp: now() });
+    b.update(markRef(db), { marks: 99, auditId: id });
+    return b.commit();
+  };
+
+  it('correcting saved marks needs a new audit entry used once', async () => {
+    await env.withSecurityRulesDisabled((ctx) => setDoc(markRef(ctx.firestore()), marks()));
+    await assertFails(updateDoc(markRef(as('fac1')), { marks: 99 }));
+    await assertFails(correct('fac2', 'm0'));
+    await assertSucceeds(correct('fac1', 'm1'));
+    await assertFails(correct('fac1', 'm1', false));
+  });
+
   it('marks are locked once the exam is published', async () => {
     await env.withSecurityRulesDisabled((ctx) => setDoc(markRef(ctx.firestore()), marks()));
     await env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), ...P('c1', 'exams', 'e1')), { status: 'PUBLISHED' }));
-    await assertFails(updateDoc(markRef(as('fac1')), { marks: 99 }));
+    await assertFails(correct('fac1', 'm2'));
   });
 
   it('students see only published results of their own, fetched by id', async () => {
@@ -478,6 +504,18 @@ describe('timetable locks and enrollment numbers', () => {
     wrongKey.set(doc(db, ...P('c1', 'enrollmentNumberIndex', 'zz9')), { studentId: 'n2' });
     wrongKey.set(doc(db, ...P('c1', 'students', 'n2')), { enrollmentNumber: 'ZZ9', enrollmentKey: 'zz9', status: 'ACTIVE' });
     await assertFails(wrongKey.commit());
+  });
+
+  it('accepts an enrollment number with slashes under a key without them, once', async () => {
+    const db = as('ca1');
+    const add = (id, enrollmentNumber, key) => {
+      const b = writeBatch(db);
+      b.set(doc(db, ...P('c1', 'enrollmentNumberIndex', key)), { studentId: id });
+      b.set(doc(db, ...P('c1', 'students', id)), { enrollmentNumber, enrollmentKey: key, status: 'ACTIVE' });
+      return b.commit();
+    };
+    await assertSucceeds(add('n1', '2026/cse/014', '2026-CSE-014'));
+    await assertFails(add('n2', '2026-CSE-014', '2026-CSE-014'));
   });
 
   it('the enrollment number cannot be changed', async () => {
@@ -621,11 +659,11 @@ describe('admin clean-up, locks after publish, and the rest of the rules', () =>
     await assertFails(updateDoc(doc(as('ca1'), ...P('c1')), { name: 'Nope' }));
   });
 
-  it('a 12-student marks batch, 60 mark corrections and a 450-result publish chunk fit the lookup limits', async () => {
+  it('a 12-student marks batch, 6 logged mark corrections and a 450-result publish chunk fit the lookup limits', async () => {
     await env.withSecurityRulesDisabled(async (ctx) => {
       const db = ctx.firestore();
       for (let i = 0; i < 12; i++) await setDoc(doc(db, ...P('c1', 'enrollments', `t${i}_sem1`)), { studentId: `t${i}`, sectionId: 'sec1', semesterId: 'sem1', status: 'ACTIVE' });
-      for (let i = 100; i < 160; i++) await setDoc(doc(db, ...P('c1', 'studentMarks', `es1_t${i}`)), { ...marksDoc, sectionId: 'sec1', studentId: `t${i}` });
+      for (let i = 100; i < 106; i++) await setDoc(doc(db, ...P('c1', 'studentMarks', `es1_t${i}`)), { ...marksDoc, sectionId: 'sec1', studentId: `t${i}` });
     });
     const f = as('fac1');
     const b = writeBatch(f);
@@ -634,7 +672,10 @@ describe('admin clean-up, locks after publish, and the rest of the rules', () =>
     }
     await assertSucceeds(b.commit());
     const fixes = writeBatch(f);
-    for (let i = 100; i < 160; i++) fixes.update(doc(f, ...P('c1', 'studentMarks', `es1_t${i}`)), { marks: 6 });
+    for (let i = 100; i < 106; i++) {
+      fixes.set(doc(f, ...P('c1', 'auditLogs', `fix${i}`)), { actorUid: 'fac1', timestamp: now() });
+      fixes.update(doc(f, ...P('c1', 'studentMarks', `es1_t${i}`)), { marks: 6, auditId: `fix${i}` });
+    }
     await assertSucceeds(fixes.commit());
 
     const a = as('ca1');
@@ -944,6 +985,14 @@ describe('library', () => {
     await seedDoc(P('c1', 'requests', 'r1'), leave(old()));
     await assertFails(getDoc(doc(lib, ...P('c1', 'requests', 'r1')))); // nothing outside the library
     await assertFails(setDoc(doc(lib, ...P('c1', 'announcements', 'a9')), { title: 'x' }));
+  });
+
+  it('a librarian is told a copy does not exist; a student is not, and another library\'s copy stays closed', async () => {
+    await seedDoc(P('c1', 'bookCopies', 'FAR'), { libraryId: 'other', bookId: 'b1', status: 'AVAILABLE', ...old() });
+    await assertSucceeds(getDoc(doc(as('lib1'), ...P('c1', 'bookCopies', 'TYPO'))));
+    await assertFails(getDoc(doc(as('lib1'), ...P('c1', 'bookCopies', 'FAR'))));
+    await assertFails(getDoc(doc(as('stu1'), ...P('c1', 'bookCopies', 'TYPO'))));
+    await assertFails(getDoc(doc(as('ca2'), ...P('c1', 'bookCopies', 'TYPO'))));
   });
 
   it('with no library created, nobody can add books or issue; faculty and students never can', async () => {

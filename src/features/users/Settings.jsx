@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { doc, serverTimestamp, writeBatch } from 'firebase/firestore';
+import { doc, getCountFromServer, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { useCtx } from '../../app/AuthProvider';
 import { db } from '../../lib/firebase';
 import { DEFAULT_SCALE, docRows, parseGradeScale, toCsv, validTimeZone } from '../../lib/calc';
@@ -7,7 +7,7 @@ import { audit } from '../../lib/audit';
 import { list } from '../../lib/data';
 import { DATASETS } from '../../lib/backup';
 import { tcol } from '../../lib/tenant';
-import { Alert, Button, Facts, Input, Modal, PageHeader, downloadCsv, useAction, useForm } from '../../components/ui';
+import { Alert, Button, Facts, Input, Modal, PageHeader, downloadCsv, useAction, useConfirm, useForm } from '../../components/ui';
 
 export default function Settings() {
   const { institution, has } = useCtx();
@@ -34,22 +34,36 @@ export default function Settings() {
   );
 }
 
+const ASK_ABOVE = 10000; // records; the free plan gives all colleges together about 50,000 reads a day
+
 // A manual backup: every record of the college as CSV files. There are no automatic backups on the free plan.
 function Backup() {
   const { iid, today, has } = useCtx();
   const datasets = DATASETS.filter(([, , feature]) => has(feature));
   const { busy, error, run } = useAction();
   const [done, setDone] = useState('');
+  const confirm = useConfirm();
   const get = (name) => list(tcol(iid, name)).then((docs) => downloadCsv(`${name}-${today()}.csv`, toCsv(docRows(docs))));
+  const download = (names, message) => run(async () => { for (const name of names) await get(name); setDone(message); });
+  const start = (names, message) => run(async () => {
+    const counts = await Promise.all(names.map((name) => getCountFromServer(tcol(iid, name))));
+    const total = counts.reduce((n, c) => n + c.data().count, 0);
+    if (total <= ASK_ABOVE) return download(names, message);
+    return confirm.ask({
+      title: 'Download this many records?', label: 'Download anyway',
+      body: `This reads ${total.toLocaleString()} records. On the free plan all colleges share about 50,000 reads a day. When they run out, the app stops for everyone until the next day.${names.length > 1 ? ' It is safer to cancel and download the files one at a time, over several days.' : ''}`,
+    }, () => download(names, message));
+  });
   return (
     <div className="card">
+      {confirm.dialog}
       <h2>Backup</h2>
       <p className="muted mt-0">Download your college data as CSV files. There are no automatic backups, so do this once a month and keep the files somewhere safe. Each file reads every record of that kind, so avoid doing it many times a day. Uploaded files and sign-in accounts are not in these files.</p>
       <Alert kind="error">{error}</Alert>
       <Alert kind="ok">{done}</Alert>
       <div className="row">
-        <Button variant="primary" disabled={busy} onClick={() => run(async () => { for (const [name] of DATASETS) await get(name); setDone(`Downloaded ${DATASETS.length} files.`); })}>{busy ? 'Downloading…' : 'Download everything'}</Button>
-        {datasets.map(([name, label]) => <Button key={name} small disabled={busy} onClick={() => run(async () => { await get(name); setDone(`Downloaded ${label}.`); })}>{label}</Button>)}
+        <Button variant="primary" disabled={busy} onClick={() => start(DATASETS.map(([name]) => name), `Downloaded ${DATASETS.length} files.`)}>{busy ? 'Downloading…' : 'Download everything'}</Button>
+        {datasets.map(([name, label]) => <Button key={name} small disabled={busy} onClick={() => start([name], `Downloaded ${label}.`)}>{label}</Button>)}
       </div>
     </div>
   );

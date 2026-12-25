@@ -84,7 +84,6 @@ export function parseDepartments(text) {
   return out;
 }
 
-// A student's academic year is the years they study, such as 2025-2029. Returns it tidied ("2025 - 2029" -> "2025-2029"), or '' when it is not one.
 // Students move within their own course and department; an older section with no department matches on course alone.
 export const sameClassGroup = (a, b) => a.courseId === b.courseId && (!a.departmentId || !b.departmentId || a.departmentId === b.departmentId);
 
@@ -136,6 +135,9 @@ export function semesterNumberClash(semester, course, others) {
   return taken ? `${taken.name} is already semester ${semester.number} of this department.` : '';
 }
 
+// Whether another subject already has this name and code in the same department and semester. An older one without a department counts for its whole course.
+export const subjectTaken = (d, others) => others.some((s) => s.courseId === d.courseId && underParent(s, 'departmentId', d.departmentId) && s.semesterNumber === d.semesterNumber && sameSubject(s, d));
+
 // One subject from a CSV row. The course and department are given by their codes; a bad or repeated row throws.
 export function subjectFromRow(row, courses, departments, subjects) {
   const same = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
@@ -149,7 +151,7 @@ export function subjectFromRow(row, courses, departments, subjects) {
   if (!Number.isInteger(semesterNumber) || semesterNumber < 1 || semesterNumber > last) throw new Error(`The semester must be a number from 1${course.duration ? ` to ${course.duration}` : ''}.`);
   if (!(maxMarks >= 1) || !(passMarks >= 0 && passMarks <= maxMarks)) throw new Error('Maximum marks must be 1 or more, and pass marks from 0 up to the maximum.');
   const data = { name: row.name, code: row.code, courseId: course.id, departmentId: department.id, semesterNumber, maxMarks, passMarks, status: 'ACTIVE' };
-  if (subjects.some((s) => (s.departmentId === department.id || (!s.departmentId && s.courseId === course.id)) && s.semesterNumber === semesterNumber && sameSubject(s, data))) throw new Error('This subject already exists.');
+  if (subjectTaken(data, subjects)) throw new Error('This subject already exists.');
   return data;
 }
 
@@ -168,12 +170,14 @@ export function assignmentClash(rows, subjects, subjectId, replaceId) {
   return taken ? { taken } : null;
 }
 
+// A student's academic year is the years they study, such as 2025-2029. Returns it tidied ("2025 - 2029" -> "2025-2029"), or '' when it is not one.
 export function academicYear(raw) {
   const m = String(raw ?? '').trim().match(/^(\d{4})\s*-\s*(\d{4})$/);
   return m && Number(m[2]) > Number(m[1]) ? `${m[1]}-${m[2]}` : '';
 }
 
-export const enrollmentKey = (number) => number.trim().toUpperCase();
+// Also the id of a document, where "/" would start a new level; firestore.rules builds the same key.
+export const enrollmentKey = (number) => number.trim().toUpperCase().replaceAll('/', '-');
 export const roomKey = (room) => room.trim().toLowerCase();
 
 // present / (present + absent) x 100, LEAVE excluded. null when nothing counts yet.
@@ -414,9 +418,6 @@ function mulberry32(seed) {
   };
 }
 
-// Greedy placement, repeated with different shuffles; the attempt with the fewest unplaced sessions wins.
-//   requirements: [{ id, facultyId, perWeek }]   rooms: room keys, the first is the section's own room
-//   busy: Set of lock ids already taken (see slotLocks), including this section's own when it is kept
 // The periods that fit between two clock times: periodTimes('09:00', '11:30', 50) -> [['09:00','09:50'], ['09:50','10:40']].
 // A class that would run past the end is not counted. Bad input gives [].
 export function periodTimes(start, end, mins) {
@@ -427,6 +428,9 @@ export function periodTimes(start, end, mins) {
   return Array.from({ length: Math.floor((to - from) / len) }, (_, i) => [clock(from + i * len), clock(from + (i + 1) * len)]);
 }
 
+// Greedy placement, repeated with different shuffles; the attempt with the fewest unplaced sessions wins.
+//   requirements: [{ id, facultyId, perWeek }]   rooms: room keys, the first is the section's own room
+//   busy: Set of lock ids already taken (see slotLocks), including this section's own when it is kept
 // Returns { placements: [{ id, dayOfWeek, period, roomKey }], unplaced: [{ id, missing, why: 'teacher' | 'room' | 'section' }] }.
 export function generateTimetable({ sectionId, requirements, days, periods, rooms, busy, attempts = 60 }) {
   const cells = days.flatMap((d) => periods.map((p) => [d, p]));
@@ -480,7 +484,6 @@ export function generateTimetable({ sectionId, requirements, days, periods, room
   return { placements: best.placements, unplaced: best.unplaced.map((u) => ({ ...u, why: why(byId[u.id]) })) };
 }
 
-// A cell starting with = + - @ (or tab/CR) would run as a formula in Excel, so it gets a leading apostrophe.
 // Documents -> CSV rows with one column per field seen. Timestamps become dates, maps and lists become JSON text.
 export function docRows(docs) {
   const cols = [...new Set(docs.flatMap((d) => Object.keys(d)))].sort((a, b) => (a === 'id' ? -1 : b === 'id' ? 1 : a.localeCompare(b)));
@@ -511,6 +514,7 @@ export const validLink = (text) => /^https:\/\/\S+$/.test(String(text).trim()) &
 // Where a task stands for a student: handed in, overdue, or still open. Dates are YYYY-MM-DD in the college's time zone.
 export const taskState = (dueDate, today, submitted) => (submitted ? 'submitted' : dueDate < today ? 'overdue' : 'open');
 
+// A cell starting with = + - @ (or tab/CR) would run as a formula in Excel, so it gets a leading apostrophe.
 export const csvEscape = (v) => {
   const t = String(v ?? '');
   const risky = /^[=+\-@\t\r]/.test(t) && !/^-?\d+(\.\d+)?$/.test(t);
@@ -565,14 +569,19 @@ export const splitPromotion = (active, targetRows) => {
 // Enrolling in a new semester leaves the old enrollment ACTIVE, so "current" is the one made last.
 export const currentEnrollment = (active) => [...active].sort((a, b) => (b.enrolledAt?.toMillis() ?? 0) - (a.enrolledAt?.toMillis() ?? 0))[0];
 
-// "Science · 2nd year · Section A"; parts the college has not filled in are left out.
-// shortcut: assumes two semesters a year, add a per-course setting if a college runs trimesters.
+// Semesters are used again every year, so earlier classes stay listed in them as COMPLETED. One of those takes an exam only if
+// it was still there when the exam was held or entered, whichever came first. updatedAt of a COMPLETED enrollment is when it finished.
+export const examFrom = (exam) => new Date(Math.min(Date.parse(exam.startDate), exam.createdAt?.toMillis() ?? 0));
+export const inExam = (exam) => (e) => e.status === 'ACTIVE' || (e.status === 'COMPLETED' && e.updatedAt?.toMillis() >= examFrom(exam));
+
 // Whether a subject is taught in a section: same course, and the same department and semester number when both records have them
 // (older records lack those fields and match on course alone).
 export const taughtIn = (subject, section, semester) => subject.courseId === section.courseId
   && (!subject.departmentId || !section.departmentId || subject.departmentId === section.departmentId)
   && (!subject.semesterNumber || !semester?.number || subject.semesterNumber === semester.number);
 
+// "Science · 2nd year · Section A"; parts the college has not filled in are left out.
+// shortcut: assumes two semesters a year, add a per-course setting if a college runs trimesters.
 export function classLine(department, semesterNumber, section) {
   const year = Math.ceil(Number(semesterNumber) / 2);
   return [department, year > 0 && `${year}${['st', 'nd', 'rd'][year - 1] ?? 'th'} year`, section].filter(Boolean).join(' · ');

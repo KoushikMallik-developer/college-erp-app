@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react';
 import { query, where } from 'firebase/firestore';
 import { useCtx } from '../../app/AuthProvider';
 import { ROLES, tcol } from '../../lib/tenant';
-import { applyChanges, classAlerts, clockMinutes as mins, currentEnrollment } from '../../lib/calc';
-import { list } from '../../lib/data';
+import { applyChanges, classAlerts, clockMinutes as mins } from '../../lib/calc';
+import { currentClass, list } from '../../lib/data';
 import { stash } from '../../lib/stash';
 import { useToast } from '../../components/ui';
 import { chime, soundOn } from '../../components/Bell';
@@ -19,7 +19,7 @@ async function mySlots({ iid, uid, role, profile }) {
     if (role === ROLES.FACULTY) {
       slots = await list(query(tcol(iid, 'timetableSlots'), where('facultyId', '==', profile.facultyId)));
     } else if (role === ROLES.STUDENT || role === ROLES.PARENT) {
-      const e = currentEnrollment(await list(query(tcol(iid, 'enrollments'), where('studentId', '==', profile.studentId), where('status', '==', 'ACTIVE'))));
+      const e = await currentClass(iid, profile.studentId);
       if (e) slots = await list(query(tcol(iid, 'timetableSlots'), where('sectionId', '==', e.sectionId)));
     }
     slots = slots.filter((s) => s.startTime).map(({ id, dayOfWeek, startTime, endTime, subjectName, facultyName, room }) => ({ id, dayOfWeek, startTime, endTime, subjectName, facultyName, room }));

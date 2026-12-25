@@ -50,6 +50,8 @@ export function setup() {
 export const settle = async (rounds = 6) => {
   for (let i = 0; i < rounds; i++) await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 };
+// Lists that search on the server wait for a pause in the typing.
+export const afterTyping = async () => { await act(async () => { await new Promise((r) => setTimeout(r, 320)); }); await settle(); };
 export async function unmount() {
   if (root) await act(async () => root.unmount());
   root = null;

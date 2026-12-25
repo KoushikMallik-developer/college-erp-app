@@ -4,7 +4,7 @@ import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { platformAudit } from '../../lib/audit';
 import { toCsv, validTimeZone } from '../../lib/calc';
-import { commitLogin, createAuthUser, sendSetPasswordEmail, slug } from '../../lib/data';
+import { commitLogin, createAuthUser, emailNewLogin, slug } from '../../lib/data';
 import { eraseCollege } from '../../lib/erase';
 import { FEATURES } from '../../lib/features';
 import { Alert, Badge, Button, Input, Modal, PageHeader, Table, downloadCsv, useAction, useAsync, useConfirm, useForm, useToast } from '../../components/ui';
@@ -177,8 +177,7 @@ function CreateCollege({ onClose }) {
         createdAt: serverTimestamp(), updatedAt: serverTimestamp(), auditId,
       });
       await commitLogin(batch, email);
-      // The college exists by now, so a failed email must not look like a failed save.
-      await sendSetPasswordEmail(email).catch(() => toast('College created, but the email did not go. The Super Admin can use "Forgot password" on the sign-in page.'));
+      await emailNewLogin(email, toast);
       onClose();
     });
   };

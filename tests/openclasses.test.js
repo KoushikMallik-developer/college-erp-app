@@ -9,14 +9,28 @@ const docs = {
   'departments/d1': {}, 'departments/d2': { status: 'INACTIVE' },
   'academicYears/y0': { active: false, endDate: '2025-05-31' },
 };
-vi.mock('firebase/firestore', () => ({ getDoc: async (path) => ({ data: () => docs[path] }) }));
+const asked = [];
+vi.mock('firebase/firestore', () => ({
+  documentId: () => 'id', where: (_, op, ids) => ids, query: (name, ids) => ({ name, ids }),
+  getDocs: async ({ name, ids }) => {
+    asked.push(ids.length);
+    return { docs: ids.filter((id) => docs[`${name}/${id}`]).map((id) => ({ id, data: () => docs[`${name}/${id}`] })) };
+  },
+}));
 vi.mock('firebase/auth', () => ({}));
 vi.mock('../src/lib/firebase', () => ({ db: {}, auth: {} }));
-vi.mock('../src/lib/tenant', () => ({ tdoc: (_, name, id) => `${name}/${id}` }));
+vi.mock('../src/lib/tenant', () => ({ tcol: (_, name) => name }));
 
-const { namedClasses } = await import('../src/lib/data');
+const { loadByIds, namedClasses } = await import('../src/lib/data');
 
 it('hides classes under an inactive course or department, whatever year an older record names', async () => {
   const classes = ['now', 'offCourse', 'offDepartment', 'oldYear'].map((id) => ({ id, semesterId: id, active: true }));
   expect((await namedClasses('i', classes, true)).map((c) => c.id)).toEqual(['now', 'oldYear']);
+});
+
+it('asks for names 30 at a time, each once, and leaves out what is gone', async () => {
+  asked.length = 0;
+  const ids = Array.from({ length: 30 }, (_, i) => `gone${i}`);
+  expect(await loadByIds('i', 'courses', ['c1', undefined, ...ids, ...ids, 'c1'])).toEqual({ c1: { id: 'c1', departmentId: 'd1' } });
+  expect(asked).toEqual([30, 1]);
 });

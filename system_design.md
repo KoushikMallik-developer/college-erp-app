@@ -67,7 +67,7 @@ Everything else is under `institutions/{iid}/`:
 | `students` | uid, enrollmentNumber, enrollmentKey, name, email, phone, admissionDate, academicYear, courseId, departmentId, status |
 | `enrollmentNumberIndex/{enrollmentKey}` | studentId |
 | `faculty` | uid, employeeCode, name, email, phone, departmentId, designation, status |
-| `enrollments/{studentId}_{semesterId}` | studentId, studentName, enrollmentNumber, courseId, semesterId, sectionId, status `ACTIVE` `COMPLETED` `WITHDRAWN`, enrolledAt |
+| `enrollments/{studentId}_{semesterId}` | studentId, studentName, enrollmentNumber, courseId, semesterId, sectionId, status `ACTIVE` `COMPLETED` `WITHDRAWN`, enrolledAt, updatedAt (of a completed one: when it finished; keep it when you change such a record) |
 | `teachingAssignments` | facultyId, facultyName, subjectId, subjectName, sectionId, semesterId, active, teacherInactive, createdAt, endedAt |
 | `timetableSlots` | sectionId, subjectId, facultyId, assignmentId, dayOfWeek, period, startTime, endTime, room, roomKey, names |
 | `timetableLocks/{room\|faculty\|section}_{key}_{day}_{period}` | slotId |
@@ -75,9 +75,9 @@ Everything else is under `institutions/{iid}/`:
 | `studentAttendance/{studentId}_{assignmentId}` | studentId, subjectId, semesterId, sectionId, facultyId, records `{d20261031_2: "PRESENT"}`, auditId |
 | `classSessions/{assignmentId}_{date}_{period}` | present, absent and leave counts |
 | `facultyAttendance/{facultyId}_{date}` | status, markedBy |
-| `exams` | name, type, courseId, semesterId, startDate, endDate, status `DRAFT` `PUBLISHED` |
+| `exams` | name, type, courseId, semesterId, startDate, endDate, status `DRAFT` `PUBLISHED`, createdAt, publishedAt |
 | `examSubjects/{examId}_{subjectId}` | subjectName, maxMarks, passMarks, date, startTime, endTime, room |
-| `studentMarks/{paperId}_{studentId}` | examId, assignmentId, sectionId, marks, absent, enteredBy |
+| `studentMarks/{paperId}_{studentId}` | examId, assignmentId, sectionId, marks, absent, enteredBy, auditId (of the last correction) |
 | `results/{examId}_{studentId}` | total, maxTotal, percentage, passed, subjects |
 | `tasks`, `submissions/{taskId}_{studentId}` | assignment work and the submitted link |
 | `fees` | studentId, type `CHARGE` `PAYMENT`, amount, date, title, auditId |
@@ -90,6 +90,17 @@ Everything else is under `institutions/{iid}/`:
 | `…/documents/{slot}` + `/content/data` | file record and its bytes (under students, faculty, teachingAssignments) |
 
 **Copied names.** Many records keep a copy of a name (subject, teacher, student) so lists need few reads. When a name changes, the screen updates the copies (`setSubjectNameOnClasses`, `setTeacherOnClasses`, `withCurrentNames`, `copiedTo`). Published results keep the old names on purpose.
+
+**Semesters and sections are used again every year.** Next year's class joins the same records, so a query by `semesterId` or `sectionId` also finds earlier classes. Always say which year you mean:
+
+| Need | Use |
+|---|---|
+| The class a student is in now | `currentClass` |
+| Attendance of this semester | `semesterAttendance` |
+| Who an exam counts | `inExam`: the class there now, and one that finished only after the exam was held or created |
+| A student's results | `publishedResults` |
+| Assignments a student sees | due on or after their `enrolledAt` |
+| A class of one year | `teachingAssignments`: a new record per teacher and term |
 
 ## 5. Security
 
@@ -104,7 +115,7 @@ Everything else is under `institutions/{iid}/`:
 
 | Need | Technique |
 |---|---|
-| Unique enrollment number | A create-only index document in the same batch |
+| Unique enrollment number | A create-only index document in the same batch. Its id is the number in capitals with "/" written as "-" |
 | No login without its records | `commitLogin(batch, email)` removes the new Auth account when the batch fails |
 | Marks only for the class | A new `studentMarks` record needs an enrollment in that semester and section |
 | No timetable clash | Three create-only lock documents; the slot rule checks each lock names this slot |
@@ -115,15 +126,16 @@ Everything else is under `institutions/{iid}/`:
 | Results appear at once | Draft results are written first, then one write sets the exam to `PUBLISHED` |
 | Delete only unused records | The screen checks before deleting (not the rules) |
 
-**Checked only in the app, not in the rules** (a second admin acting in the same second, or a hand-made request, can get past them): one teacher per subject and section, one active semester per number, no overlapping clock times for a room or teacher, delete and move protection, the running-class block, unique employee code, the 3-book limit, and feature switches.
+**Checked only in the app, not in the rules** (a second admin acting in the same second, or a hand-made request, can get past them): one teacher per subject and section, one active semester per number, no overlapping clock times for a room, teacher or section, delete and move protection (also for a timetable period with a one-day change to come), no duplicate subject, the running-class block, unique employee code, the 3-book limit, no attendance for a future date, exam and paper dates in the right order, the warning before two classes end up in one section, and feature switches.
 
-**Rule lookup limit.** A batch allows about 20 lookups. Attendance saves in groups that cost at most 14 (`groupByCost`); timetable slots (and a replaced teacher's slots) save 5 at a time; marks save at most 12 new records at a time. These saves are not atomic as a whole, but each group can be repeated.
+**Rule lookup limit.** A batch allows about 20 lookups. Attendance saves in groups that cost at most 14 (`groupByCost`); timetable slots (and a replaced teacher's slots) save 5 at a time; marks save at most 12 new records or 6 corrections at a time. These saves are not atomic as a whole, but each group can be repeated.
 
 ## 7. Live refresh and reads
 
 - `firestore-live.js` replaces the write functions. After a write it touches `meta/live` (at most once in 10 seconds, enforced by rules).
-- `LiveProvider` listens to that one document and reloads open screens at most every 2 minutes, only in the visible tab. Staff only: students and parents do not listen (they are most of the users and share the read quota), so their pages update when opened. Their saves still signal staff.
+- `LiveProvider` listens to that one document and reloads open screens at most every 10 minutes, only in the visible tab. Staff only: students and parents do not listen (they are most of the users and share the read quota), so their pages update when opened. Their saves still signal staff.
 - Screens use `useAsync` (reloads quietly on a change) or `usePaged` (15 rows per server page).
+- Every request also bills two rule lookups (the user and the college), so one query for many records is cheaper than many small ones. `loadByIds` asks for up to 30 names at once.
 - No other live listeners.
 
 ## 8. Files
@@ -138,10 +150,23 @@ Spark has no file storage, so a file is a record plus a `content/data` document 
 
 ## 10. Capacity
 
-- Spark suits a pilot of one college of about 2,000 students. With 5 periods a day, attendance alone is about 10,000 writes a day. A full round of marks (about 12,000) on the same day passes the limit and stops the service for every college.
+- **Reads are the first limit.** Spark gives 50,000 a day for all colleges together. Counted on 2026-12-26 with the in-memory database of the tests, rule lookups included:
+
+  | Action | Reads |
+  |---|---|
+  | A student opens the app (home page) | 112 |
+  | A student opens My results | 25 |
+  | A teacher opens and saves one register of 50 students | 208 |
+  | An admin keeps class reports open, each refresh (240 classes) | 360 |
+
+  A college of 2,000 students, each opening the app once a day, with 200 registers, needs about 270,000 reads a day. Spark carries about 300 students.
+- **Writes:** Spark gives 20,000 a day. With 5 periods a day, attendance of 2,000 students is about 10,000. A full round of marks (about 12,000) on the same day passes the limit.
+- When a daily limit is passed, the service stops for every college until the next day.
 - Files share the 1 GiB: 2,000 students × 3 files × 250 KB does not fit.
 - One document per student per session would fill the storage in months. Do not add such a design.
-- Move to Blaze before onboarding more paying colleges.
+- Firebase allows about 100 new logins an hour from one internet address, and 150 password emails a day on Spark. When an email does not go, the admin is told, and the person can use "Forgot password".
+- A full CSV backup reads every record. By our estimate a college of 2,000 students passes 50,000 records after about one semester, more than a day of free reads. The backup card counts first and asks above 10,000 records (`ASK_ABOVE` in `Settings.jsx`). One kind of record over 50,000 cannot be downloaded in a day on Spark.
+- **Move to Blaze before a whole college signs in.** It keeps the free quota and charges for the rest: at $0.03 per 100,000 reads, the college above costs roughly 2 US dollars a month (prices differ by region). Set a budget alert in Google Cloud. It sends a warning; it does not stop the spending.
 
 ## 11. Deployment and operations
 

@@ -4,6 +4,7 @@ import { Search as SearchGlyph } from 'lucide-react';
 import { limit, query, where } from 'firebase/firestore';
 import { useCtx } from '../app/AuthProvider';
 import { tcol, isAdminRole } from '../lib/tenant';
+import { enrollmentKey } from '../lib/calc';
 import { list } from '../lib/data';
 import { Button, Input, Modal, linkList } from './ui';
 
@@ -11,7 +12,7 @@ const END = '';
 const upperFirst = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 // Prefix searches. Firestore compares exactly, so a name is tried as typed and with a capital first letter,
-// and the enrollment key (stored in capitals) with the text in capitals. Five results are shown per kind.
+// and the enrollment key with the text turned into a key. Five results are shown per kind.
 // Inactive people are left out unless `all` (fees: someone who left may still owe).
 // Firestore only matches the start of a value, so a surname or a middle word needs every person read once.
 // That full read happens only when the start-of-name search finds no student (or fewer than five staff), and is remembered for 10 minutes.
@@ -40,7 +41,7 @@ export async function searchPeople(iid, text, all = false) {
   // The prefix searches stay: they find someone added in the last few minutes.
   const [studentsByName, studentsByNumber, faculty] = await Promise.all([
     Promise.all(variants.map((v) => byPrefix('students', 'name', v))),
-    byPrefix('students', 'enrollmentKey', q.toUpperCase()),
+    byPrefix('students', 'enrollmentKey', enrollmentKey(q)),
     Promise.all(variants.map((v) => byPrefix('faculty', 'name', v))),
   ]);
   // Fresh rows come first and win: the remembered copy may still have an old name or status.

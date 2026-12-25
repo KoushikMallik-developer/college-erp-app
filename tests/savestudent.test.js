@@ -9,7 +9,7 @@ vi.mock('firebase/firestore', () => ({
 vi.mock('../src/lib/firebase', () => ({ db: {} }));
 vi.mock('../src/lib/tenant', () => ({ tcol: (_, n) => n, tdoc: (_, n, id) => `${n}/${id}` }));
 vi.mock('../src/lib/audit', () => ({ audit: () => 'a1' }));
-vi.mock('../src/lib/data', () => ({ createLogin: spy.createLogin, commitLogin: (batch) => batch.commit(), list: async () => [], openFilter: async () => () => true, sendSetPasswordEmail: async () => {} }));
+vi.mock('../src/lib/data', () => ({ createLogin: spy.createLogin, commitLogin: (batch) => batch.commit(), list: async () => [], openFilter: async () => () => true, emailNewLogin: async () => {} }));
 vi.mock('../src/app/AuthProvider', () => ({ useCtx: () => ({}) }));
 
 const row = { enrollmentNumber: 'A1', name: 'Asha', email: 'a@x.com', phone: '', admissionDate: '2026-07-01', departmentId: 'd', courseId: 'c', login: true };

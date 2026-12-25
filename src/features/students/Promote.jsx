@@ -22,7 +22,9 @@ export default function Promote({ onClose }) {
   const [to, setTo] = useState('');
   const [students, setStudents] = useState(null);
   const { busy, error, done, run } = useAction();
+  const load = useAction();
   const latest = useRef('');
+  const warned = useRef('');
   const [note, setNote] = useState('');
 
   const sections = refs.data?.sections ?? [];
@@ -35,10 +37,12 @@ export default function Promote({ onClose }) {
     latest.current = id;
     setStudents(null);
     setTo('');
-    const s = sections.find((x) => x.id === id);
-    if (!s) return;
-    list(query(tcol(iid, 'enrollments'), where('semesterId', '==', s.semesterId), where('sectionId', '==', s.id)))
-      .then((rows) => { if (latest.current === id) setStudents(rows.filter((e) => e.status === 'ACTIVE')); }); // a slower earlier pick must not win
+    load.run(async () => {
+      const s = sections.find((x) => x.id === id);
+      if (!s) return;
+      const rows = await list(query(tcol(iid, 'enrollments'), where('semesterId', '==', s.semesterId), where('sectionId', '==', s.id)));
+      if (latest.current === id) setStudents(rows.filter((e) => e.status === 'ACTIVE')); // a slower earlier pick must not win
+    });
   };
 
   const promote = () => run(async () => {
@@ -47,13 +51,21 @@ export default function Promote({ onClose }) {
     if (source.semesterId === target.semesterId) throw new Error('Pick a section of a different semester. A student has one enrollment per semester.');
     if (!students?.length) throw new Error('There are no active students in that section.');
     // A student already enrolled in the target semester (placed by hand) is left as is, never overwritten.
-    const { move, skipped } = splitPromotion(students, await list(query(tcol(iid, 'enrollments'), where('semesterId', '==', target.semesterId))));
+    const there = await list(query(tcol(iid, 'enrollments'), where('semesterId', '==', target.semesterId)));
+    const { move, skipped } = splitPromotion(students, there);
     if (!move.length) throw new Error('Every student in that section already has an enrollment in the target semester.');
+    // Nearly always the class that should have moved first: afterwards nobody can tell the two apart.
+    const ours = new Set(students.map((e) => e.studentId));
+    const others = there.filter((e) => e.sectionId === target.id && e.status === 'ACTIVE' && !ours.has(e.studentId)).length;
+    if (others && warned.current !== `${from} ${to}`) {
+      warned.current = `${from} ${to}`;
+      throw new Error(`${target.label} still has ${others} active ${others === 1 ? 'student' : 'students'}. If that is another class, promote it first. To put them all in one section, press Promote again.`);
+    }
     // Two writes per student; 100 students per batch keeps each batch small.
     const groups = chunk(move, 100);
     for (const [i, group] of groups.entries()) {
       const batch = writeBatch(db);
-      if (i === 0) audit(batch, { iid, uid }, 'CLASS_PROMOTED', 'sections', source.id, { to: target.id, students: move.length, skipped: skipped.length });
+      if (i === 0) audit(batch, { iid, uid }, 'CLASS_PROMOTED', 'sections', source.id, { name: source.label, to: target.label, students: move.length, skipped: skipped.length });
       for (const e of group) {
         batch.update(tdoc(iid, 'enrollments', e.id), { status: 'COMPLETED', updatedAt: serverTimestamp() });
         batch.set(tdoc(iid, 'enrollments', `${e.studentId}_${target.semesterId}`), {
@@ -72,7 +84,7 @@ export default function Promote({ onClose }) {
     <Modal title="Promote a class" onClose={() => onClose(false)}>
       {refs.loading ? <Loading /> : (
         <>
-          <Alert kind="error">{error || refs.error?.message}</Alert>
+          <Alert kind="error">{error || load.error || refs.error?.message}</Alert>
           <Alert kind="ok">{done}</Alert>
           {done && note && <p className="muted">{note}</p>}
           <p className="muted">Moves every active student of one section into a section of the next semester. Their finished semester is marked completed and keeps its attendance and results.</p>

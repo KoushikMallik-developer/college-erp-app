@@ -5,11 +5,11 @@ import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { tcol } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
-import { assertCodeFree, commitLogin, createLogin, employeeCode, list, sendSetPasswordEmail } from '../../lib/data';
+import { assertCodeFree, commitLogin, createLogin, emailNewLogin, employeeCode, list } from '../../lib/data';
 import { usePaged } from '../../lib/paged';
 import { toCsv } from '../../lib/calc';
-import { Alert, Badge, Button, Input, Modal, PageHeader, SearchBox, Select, StatusFilter, Table, downloadCsv, toOptions, useAction, useAsync, useForm } from '../../components/ui';
-import ImportCsv from '../../components/ImportCsv';
+import { Alert, Badge, Button, Input, Modal, PageHeader, SearchBox, Select, StatusFilter, Table, downloadCsv, toOptions, useAction, useAsync, useForm, useToast } from '../../components/ui';
+import ImportCsv, { LoginLimits } from '../../components/ImportCsv';
 import { useRemovePerson } from '../../lib/remove';
 import { EditFaculty } from './FacultyDetail';
 
@@ -66,7 +66,7 @@ export default function Faculty() {
 }
 
 // Saves one faculty member and their login. Shared by the form and the CSV import.
-async function saveFaculty({ iid, uid }, values) {
+async function saveFaculty({ iid, uid }, values, notify) {
   const email = values.email.trim().toLowerCase();
   // Check first: a duplicate must not leave an orphaned login behind.
   await assertCodeFree(iid, values.employeeCode);
@@ -85,11 +85,12 @@ async function saveFaculty({ iid, uid }, values) {
     active: true, auditId, ...stamps,
   });
   await commitLogin(batch, email);
-  await sendSetPasswordEmail(email).catch(() => {});
+  await emailNewLogin(email, notify);
 }
 
 function CreateFaculty({ onClose }) {
   const { iid, uid } = useCtx();
+  const toast = useToast();
   const departments = useAsync(async () => (await list(tcol(iid, 'departments'))).filter((d) => d.status !== 'INACTIVE'), [iid]);
   const { values, bind } = useForm({ employeeCode: '', name: '', email: '', phone: '', departmentId: '', designation: '' });
   const { busy, error, run } = useAction();
@@ -97,7 +98,7 @@ function CreateFaculty({ onClose }) {
   const submit = (e) => {
     e.preventDefault();
     run(async () => {
-      await saveFaculty({ iid, uid }, values);
+      await saveFaculty({ iid, uid }, values, toast);
       onClose(true);
     });
   };
@@ -133,14 +134,15 @@ function ImportFaculty({ onClose }) {
       title="Import faculty" noun="faculty member" columns={['employeeCode', 'name', 'email', 'phone', 'designation']}
       sample={['E001', 'Dr. Meera Nair', 'meera@example.com', '9999999999', 'Professor']}
       ready={Boolean(values.departmentId)} onClose={onClose}
-      save={(row) => {
+      save={(row, notify) => {
         if (!row.employeeCode || !row.name || !row.email) throw new Error('Needs an employee code, a name and an email.');
-        return saveFaculty({ iid, uid }, { ...row, departmentId: values.departmentId });
+        return saveFaculty({ iid, uid }, { ...row, departmentId: values.departmentId }, notify);
       }}
     >
       <div className="form-grid">
         <Select label="Department (for every row)" required options={toOptions(departments.data ?? [])} {...bind('departmentId')} />
       </div>
+      <LoginLimits />
     </ImportCsv>
   );
 }

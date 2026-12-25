@@ -6,11 +6,11 @@ import { useCtx } from '../../app/AuthProvider';
 import { tcol, tdoc } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
 import { academicYear, semesterLabels, underParent } from '../../lib/calc';
-import { byId, commitLogin, createLogin, list, openFilter, sendSetPasswordEmail } from '../../lib/data';
+import { byId, commitLogin, createLogin, emailNewLogin, list, loadByIds, openFilter } from '../../lib/data';
 import { useRemovePerson } from '../../lib/remove';
 import FilePanel from '../../components/FilePanel';
 import ReportCard from './ReportCard';
-import { Alert, Badge, Button, Facts, Input, Loading, Modal, PageHeader, Select, Table, Tabs, toOptions, useAction, useAsync, useConfirm, useForm } from '../../components/ui';
+import { Alert, Badge, Button, Facts, Input, Loading, Modal, PageHeader, Select, Table, Tabs, toOptions, useAction, useAsync, useConfirm, useForm, useToast } from '../../components/ui';
 
 export default function StudentDetail() {
   const { id } = useParams();
@@ -49,6 +49,7 @@ export default function StudentDetail() {
 // A parent gets their own login that can only read this student's attendance, results, timetable, fees and announcements.
 function ParentLogin({ s }) {
   const { iid, uid } = useCtx();
+  const toast = useToast();
   const parents = useAsync(() => list(query(collection(db, 'users'), where('institutionId', '==', iid), where('role', '==', 'PARENT'), where('studentId', '==', s.id))), [iid, s.id]);
   const { values, bind, set } = useForm({ name: '', email: '' });
   const { busy, error, done, run } = useAction();
@@ -59,21 +60,21 @@ function ParentLogin({ s }) {
       const email = values.email.trim().toLowerCase();
       const parentUid = await createLogin(iid, 'PARENT', email);
       const batch = writeBatch(db);
-      const auditId = audit(batch, { iid, uid }, 'PARENT_CREATED', 'users', parentUid, { studentId: s.id });
+      const auditId = audit(batch, { iid, uid }, 'PARENT_CREATED', 'users', parentUid, { name: values.name.trim(), student: s.name });
       batch.set(doc(db, 'users', parentUid), {
         institutionId: iid, role: 'PARENT', studentId: s.id, displayName: values.name.trim(), email, active: true, auditId,
         createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
       });
       await commitLogin(batch, email);
-      await sendSetPasswordEmail(email).catch(() => {});
+      await emailNewLogin(email, toast);
       set({ name: '', email: '' });
       parents.reload();
-    }, 'Login created. An email to set a password was sent.');
+    }, 'Login created.');
   };
   const toggle = (p) =>
     run(async () => {
       const batch = writeBatch(db);
-      const auditId = audit(batch, { iid, uid }, p.active ? 'USER_DEACTIVATED' : 'USER_REACTIVATED', 'users', p.id, { role: 'PARENT' });
+      const auditId = audit(batch, { iid, uid }, p.active ? 'USER_DEACTIVATED' : 'USER_REACTIVATED', 'users', p.id, { name: p.displayName, role: 'PARENT' });
       batch.update(doc(db, 'users', p.id), { active: !p.active, auditId, updatedAt: serverTimestamp() });
       await batch.commit();
       parents.reload();
@@ -154,6 +155,7 @@ function Profile({ s, reload }) {
 // A student added without an email has no login; this adds one later and records the email on the profile.
 function GiveLogin({ s, onClose }) {
   const { iid, uid } = useCtx();
+  const toast = useToast();
   const { values, bind } = useForm({ email: s.email ?? '' });
   const { busy, error, run } = useAction();
   const submit = (e) => {
@@ -169,7 +171,7 @@ function GiveLogin({ s, onClose }) {
         createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
       });
       await commitLogin(batch, email);
-      await sendSetPasswordEmail(email).catch(() => {});
+      await emailNewLogin(email, toast);
       onClose(true);
     });
   };
@@ -214,15 +216,18 @@ export function EditStudent({ s, onClose }) {
       const batch = writeBatch(db);
       batch.update(tdoc(iid, 'students', s.id), { ...rest, ...place, name, academicYear: years, updatedAt: serverTimestamp() });
       const renamed = name !== s.name;
-      const moved = !!(s.courseId && place.courseId && place.courseId !== s.courseId);
+      const moved = ['courseId', 'departmentId'].some((k) => s[k] && place[k] && place[k] !== s[k]);
       const auditId = audit(batch, { iid, uid }, renamed ? 'STUDENT_RENAMED' : 'STUDENT_UPDATED', 'students', s.id, {
-        name, ...(renamed && { old: s.name }), ...(moved && { oldCourseId: s.courseId, courseId: place.courseId }),
+        name, ...(renamed && { old: s.name }), ...(moved && { oldCourseId: s.courseId ?? null, courseId: place.courseId, oldDepartmentId: s.departmentId ?? null, departmentId: place.departmentId }),
       });
       if (renamed || moved) {
-        // Class lists keep their own copy of the name. A class of the old course must not keep listing a student who left it.
+        // Class lists keep their own copy of the name. A class of the old course or department must not keep listing a student who left it.
         const enrollments = await list(query(tcol(iid, 'enrollments'), where('studentId', '==', s.id)));
+        const semesters = moved ? await loadByIds(iid, 'semesters', enrollments.map((en) => en.semesterId)) : {};
+        const left = (en) => moved && en.status === 'ACTIVE' && !['courseId', 'departmentId'].every((k) => underParent(semesters[en.semesterId] ?? {}, k, place[k]));
         enrollments.forEach((en) => batch.update(tdoc(iid, 'enrollments', en.id), {
-          ...(renamed && { studentName: name }), ...(moved && en.status === 'ACTIVE' && { status: 'WITHDRAWN' }), updatedAt: serverTimestamp(),
+          ...(renamed && { studentName: name }), ...(left(en) && { status: 'WITHDRAWN' }),
+          updatedAt: (en.status === 'COMPLETED' && en.updatedAt) || serverTimestamp(), // when they finished: exams go by it (inExam)
         }));
       }
       if (renamed && s.uid) batch.update(doc(db, 'users', s.uid), { displayName: name, updatedAt: serverTimestamp(), auditId });
@@ -242,7 +247,7 @@ export function EditStudent({ s, onClose }) {
           <Select label="Course" options={toOptions(refs.data?.courses ?? [])} value={values.courseId} onChange={(v) => set((x) => ({ ...x, courseId: v, departmentId: '' }))} />
           <Select label="Department" options={toOptions(departmentsOf(refs.data, values.courseId))} {...bind('departmentId')} />
         </div>
-        <p className="muted">The enrollment number and email cannot be changed.</p>
+        <p className="muted">The enrollment number and email cannot be changed. Changing the course or department withdraws them from their current class; enroll them again afterwards.</p>
         <div className="row">
           <Button onClick={() => onClose(false)}>Cancel</Button>
           <Button variant="primary" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save'}</Button>

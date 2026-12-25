@@ -70,7 +70,10 @@ function AdminFees() {
     if (text.trim()) search.run(async () => { setStudent(null); setFound((await searchPeople(iid, text, true)).students); });
   };
   // Reads every entry once, on request: the cost grows with the ledger, so it is not loaded with the page.
-  const loadOwing = () => everyone.run(async () => setOwing(await withCurrentNames(iid, feeDebtors(await list(tcol(iid, 'fees'))), 'students', 'studentId', 'studentName')));
+  const loadOwing = () => everyone.run(async () => {
+    const named = await withCurrentNames(iid, feeDebtors(await list(tcol(iid, 'fees'))), 'students', 'studentId', 'studentName');
+    setOwing(await withCurrentNames(iid, named, 'students', 'studentId', 'enrollmentNumber', 'enrollmentNumber')); // two students can share a name
+  });
 
   return (
     <>
@@ -81,10 +84,10 @@ function AdminFees() {
       {owing && (
         <div className="card">
           <div className="mb-2 flex items-center gap-2"><h2 className="m-0 mr-auto">Outstanding fees</h2>
-            <Button small disabled={!owing.length} onClick={() => downloadCsv('fees-due.csv', toCsv([['Student', 'Charged', 'Paid', 'Due'], ...owing.map((r) => [r.studentName, r.charged, r.paid, r.due])]))}>Export CSV</Button>
+            <Button small disabled={!owing.length} onClick={() => downloadCsv('fees-due.csv', toCsv([['Enrollment number', 'Student', 'Charged', 'Paid', 'Due'], ...owing.map((r) => [r.enrollmentNumber, r.studentName, r.charged, r.paid, r.due])]))}>Export CSV</Button>
             <Button small onClick={() => setOwing(null)}>Close</Button></div>
           <Table rows={owing.map((r) => ({ ...r, id: r.studentId }))} empty="Nobody owes anything." columns={[
-            { key: 'studentName', label: 'Student' }, { key: 'charged', label: 'Charged', render: (r) => money(r.charged) },
+            { key: 'enrollmentNumber', label: 'Enrollment no.' }, { key: 'studentName', label: 'Student' }, { key: 'charged', label: 'Charged', render: (r) => money(r.charged) },
             { key: 'paid', label: 'Paid', render: (r) => money(r.paid) }, { key: 'due', label: 'Due', render: (r) => <Badge kind="bad">{money(r.due)}</Badge> },
           ]} />
         </div>
@@ -94,7 +97,7 @@ function AdminFees() {
         <Button variant="primary" type="submit" disabled={search.busy || !text.trim()}>{search.busy ? 'Searching…' : 'Search'}</Button>
       </form>
       <Alert kind="error">{search.error || ledger.error?.message}</Alert>
-      {found && !student && (found.length === 0 ? <p className="muted">No student found for “{text.trim()}”. Names are matched from the start.</p> : (
+      {found && !student && (found.length === 0 ? <p className="muted">No student found.</p> : (
         <ul className={linkList} style={{ marginBottom: 16 }}>
           {found.map((s) => <li key={s.id}><button type="button" className={linkBtn} onClick={() => setStudent(s)}>{s.name} <span className="muted">{s.enrollmentNumber}{s.status === 'INACTIVE' && ' · inactive'}</span></button></li>)}
         </ul>
@@ -127,7 +130,7 @@ function AddEntry({ type, student, onClose }) {
     run(async () => {
       if (!validAmount(values.amount)) throw new Error('Enter an amount greater than zero, with at most two decimals (for example 12000 or 12000.50).');
       const batch = writeBatch(db);
-      const auditId = audit(batch, { iid, uid }, payment ? 'FEE_PAYMENT_RECORDED' : 'FEE_CHARGED', 'fees', ref.current.id, { studentId: student.id, amount: Number(values.amount) });
+      const auditId = audit(batch, { iid, uid }, payment ? 'FEE_PAYMENT_RECORDED' : 'FEE_CHARGED', 'fees', ref.current.id, { name: student.name, enrollmentNumber: student.enrollmentNumber, amount: Number(values.amount) });
       batch.set(ref.current, { studentId: student.id, studentName: student.name, type, title: values.title.trim(), amount: Number(values.amount), date: values.date, auditId, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
       await batch.commit();
       onClose(true);

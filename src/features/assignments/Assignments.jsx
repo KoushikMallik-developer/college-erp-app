@@ -4,8 +4,8 @@ import { useCtx } from '../../app/AuthProvider';
 import { db } from '../../lib/firebase';
 import { audit } from '../../lib/audit';
 import { ROLES, isAdminRole, tcol, tdoc } from '../../lib/tenant';
-import { currentEnrollment, taskState, validLink } from '../../lib/calc';
-import { byId, list, namedClasses } from '../../lib/data';
+import { taskState, validLink } from '../../lib/calc';
+import { byId, currentClass, list, namedClasses } from '../../lib/data';
 import { Alert, Badge, Button, Input, Loading, Modal, PageHeader, Select, Table, Textarea, useAction, useAsync, useConfirm, useForm, toOptions } from '../../components/ui';
 
 const STATE = { submitted: ['ok', 'Handed in'], overdue: ['bad', 'Overdue'], open: ['warn', 'Open'] };
@@ -26,13 +26,14 @@ export default function Assignments() {
 /* ---------------- students ---------------- */
 
 function StudentTasks() {
-  const { iid, profile, today } = useCtx();
+  const { iid, profile, today, dateOf } = useCtx();
   const [open, setOpen] = useState(null);
   const { data, loading, error, reload } = useAsync(async () => {
-    const enrollment = currentEnrollment(await list(query(tcol(iid, 'enrollments'), where('studentId', '==', profile.studentId), where('status', '==', 'ACTIVE'))));
+    const enrollment = await currentClass(iid, profile.studentId);
     if (!enrollment) return { tasks: [], mine: {}, noClass: true };
     const [tasks, mine] = await Promise.all([
-      list(query(tcol(iid, 'tasks'), where('sectionId', '==', enrollment.sectionId))),
+      // A section is used again every year: what was due before this student joined was for an earlier class.
+      list(query(tcol(iid, 'tasks'), where('sectionId', '==', enrollment.sectionId), where('dueDate', '>=', dateOf(enrollment.enrolledAt)))),
       list(query(tcol(iid, 'submissions'), where('studentId', '==', profile.studentId))),
     ]);
     return { tasks: tasks.sort((a, b) => a.dueDate.localeCompare(b.dueDate)), mine: byId(mine.map((s) => ({ ...s, id: s.taskId }))) };
@@ -101,6 +102,7 @@ function StaffTasks() {
   const admin = isAdminRole(role);
   const [creating, setCreating] = useState(false);
   const [viewing, setViewing] = useState(null);
+  const action = useAction();
   const confirm = useConfirm();
   const { data, loading, error, reload } = useAsync(
     () => list(admin ? tcol(iid, 'tasks') : query(tcol(iid, 'tasks'), where('facultyId', '==', profile.facultyId))),
@@ -108,24 +110,25 @@ function StaffTasks() {
   );
   const remove = (t) => confirm.ask(
     { title: 'Delete this assignment?', body: `${t.title}. Students' hand-ins stay in the records but can no longer be opened from here.`, label: 'Delete' },
-    async () => {
+    () => action.run(async () => {
       const batch = writeBatch(db);
       audit(batch, { iid, uid }, 'TASK_DELETED', 'tasks', t.id, { title: t.title });
       batch.delete(tdoc(iid, 'tasks', t.id));
       await batch.commit();
       reload();
-    },
+    }),
   );
   if (loading) return <Loading />;
   if (error) return <Alert kind="error">{error.message}</Alert>;
   return (
     <>
+      <Alert kind="error">{action.error}</Alert>
       <div className="row mb-3"><Button variant="primary" onClick={() => setCreating(true)}>New assignment</Button></div>
       <Table
         rows={[...data].sort((a, b) => b.dueDate.localeCompare(a.dueDate))}
         empty="No assignments yet."
         columns={[{ key: 'title', label: 'Assignment' }, { key: 'subjectName', label: 'Subject' }, { key: 'dueDate', label: 'Due' }, ...(admin ? [{ key: 'facultyName', label: 'Teacher' }] : [])]}
-        actions={(t) => (<><Button small onClick={() => setViewing(t)}>Hand-ins</Button> <Button small variant="danger" onClick={() => remove(t)}>Delete</Button></>)}
+        actions={(t) => (<><Button small onClick={() => setViewing(t)}>Hand-ins</Button> <Button small variant="danger" disabled={action.busy} onClick={() => remove(t)}>Delete</Button></>)}
       />
       {confirm.dialog}
       {creating && <NewTask admin={admin} onClose={(saved) => { setCreating(false); if (saved) reload(); }} />}
@@ -183,7 +186,7 @@ function NewTask({ admin, onClose }) {
 }
 
 function Submissions({ task, onClose }) {
-  const { iid } = useCtx();
+  const { iid, dateOf } = useCtx();
   const { data, loading, error } = useAsync(async () => {
     const [subs, roster] = await Promise.all([
       list(query(tcol(iid, 'submissions'), where('taskId', '==', task.id))),
@@ -192,7 +195,7 @@ function Submissions({ task, onClose }) {
     const done = new Set(subs.map((s) => s.studentId));
     // The hand-in keeps the name of that day; the class list has today's.
     const names = new Map(roster.map((e) => [e.studentId, e.studentName]));
-    return { subs: subs.map((s) => ({ ...s, studentName: names.get(s.studentId) ?? s.studentName })), missing: roster.filter((e) => e.status === 'ACTIVE' && !done.has(e.studentId)) };
+    return { subs: subs.map((s) => ({ ...s, studentName: names.get(s.studentId) ?? s.studentName })), missing: roster.filter((e) => e.status === 'ACTIVE' && dateOf(e.enrolledAt) <= task.dueDate && !done.has(e.studentId)) };
   }, [task.id]);
   return (
     <Modal title={task.title} onClose={onClose}>

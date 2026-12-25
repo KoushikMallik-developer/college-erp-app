@@ -11,7 +11,8 @@ const c = (p) => `institutions/${IID}/${p}`;
 const at = (iso) => db.Timestamp.fromDate(new Date(`${iso}T09:00:00Z`));
 const clock = (hhmm) => vi.setSystemTime(new Date(`${TODAY}T${hhmm}:00Z`));
 const feature = (...off) => db.seed({ [`institutions/${IID}`]: { name: 'Demo College', status: 'ACTIVE', timezone: 'UTC', off } });
-const attendance = (records) => db.seed({ [c('studentAttendance/s1_a1')]: { studentId: 's1', assignmentId: 'a1', subjectId: 'sub1', records } });
+const attendance = (records) => db.seed({ [c('studentAttendance/s1_a1')]: { studentId: 's1', assignmentId: 'a1', subjectId: 'sub1', semesterId: 'sem1', records } });
+const lastYear = () => db.seed({ [c('studentAttendance/s1_old')]: { studentId: 's1', assignmentId: 'old', subjectId: 'sub2', semesterId: 'sem0', records: marks('PRESENT', 7) } });
 const marks = (value, n) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`d202609${String(7 - i).padStart(2, '0')}_1`, value]));
 
 describe('an admin', () => {
@@ -76,6 +77,13 @@ describe('a teacher', () => {
     expect(text()).toContain('Marked by the office this month');
   });
 
+  it('reads only this month of their own attendance', async () => {
+    const mark = (date) => ({ [c(`facultyAttendance/f1_${date}`)]: { facultyId: 'f1', date, status: 'PRESENT' } });
+    db.seed({ ...mark('2026-08-31'), ...mark('2026-09-01') });
+    await show(h(Dashboard), { as: 'teacher' });
+    expect(db.reads.filter((p) => p.includes('facultyAttendance'))).toEqual([c('facultyAttendance/f1_2026-09-01')]);
+  });
+
   it('still sees the page when the optional chart cannot load', async () => {
     db.seed({ [c('teachingAssignments/a1')]: { facultyId: 'f1', active: false } });
     db.failOn({ path: /classSessions/, message: 'index building' });
@@ -110,7 +118,7 @@ describe('a student', () => {
   const as = { as: 'student' };
 
   it('is praised for high attendance and a streak', async () => {
-    db.seed({ [c('studentAttendance/s1_a1')]: { studentId: 's1', subjectId: 'sub1', records: marks('PRESENT', 7) } });
+    attendance(marks('PRESENT', 7));
     await show(h(Dashboard), as);
     expect(text()).toContain('Superstar!');
     expect(text()).toContain('7 days present in a row');
@@ -128,6 +136,16 @@ describe('a student', () => {
     await show(h(Dashboard), as);
     expect(text()).toContain('Careful: you are under 75%');
     expect(text()).toContain('classes in a row');
+  });
+
+  it('is not told a good earlier semester makes up for this one, but sees it while in no class', async () => {
+    attendance({ d20260907_1: 'ABSENT' });
+    lastYear();
+    await show(h(Dashboard), as);
+    expect(text()).toContain('Careful: you are under 75%');
+    db.seed({ [c('enrollments/s1_sem1')]: { studentId: 's1', semesterId: 'sem1', status: 'COMPLETED' } });
+    await show(h(Dashboard), as);
+    expect(text()).toContain('You are on track.');
   });
 
   it('is told to wait when nothing is recorded', async () => {
@@ -154,8 +172,9 @@ describe('a parent', () => {
     expect(text()).toContain('Attendance is on track.');
   });
 
-  it('sees how many classes are needed', async () => {
+  it('sees how many classes are needed this semester', async () => {
     attendance({ d20260907_1: 'ABSENT' });
+    lastYear();
     await show(h(Dashboard), as);
     expect(text()).toContain('needs to attend the next');
   });
@@ -163,7 +182,7 @@ describe('a parent', () => {
   it('sees that nothing is recorded', async () => {
     db.seed({ [c('studentAttendance/s1_a1')]: { studentId: 'other' } });
     await show(h(Dashboard), as);
-    expect(text()).toContain('No attendance has been recorded yet.');
+    expect(text()).toContain('No attendance has been recorded this semester yet.');
   });
 
   it('sees a failed read', async () => {
@@ -261,5 +280,23 @@ describe('classes today', () => {
     await show(h(ClassWatcher), { as: 'teacher' });
     expect(text()).toContain('Ended: Algebra');
     expect(text()).toContain('Physics at 11:00 is taken by Meera Rao today');
+  });
+});
+
+describe('a student home page', () => {
+  it('shows a notice for students behind five newer ones for staff', async () => {
+    db.seed(Object.fromEntries([1, 2, 3, 4, 5].map((i) => [c(`announcements/x${i}`), { title: `Staff ${i}`, body: 'x', status: 'PUBLISHED', audienceRoles: ['FACULTY'], publishedAt: at('2026-09-06') }])));
+    await show(h(Dashboard), { as: 'student' });
+    expect(text()).toContain('Welcome to the new term');
+    expect(text()).not.toContain('Staff 1');
+  });
+
+  it('names its subjects without reading every subject of the college', async () => {
+    db.seed({ [c('subjects/sub9')]: { name: 'Not theirs', code: 'X9' } });
+    attendance(marks('PRESENT', 2));
+    await show(h(Dashboard), { as: 'student' });
+    expect(text()).toContain('Algebra');
+    expect(db.reads).toContain(c('subjects/sub1'));
+    expect(db.reads).not.toContain(c('subjects/sub9'));
   });
 });

@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { doc, getDoc, limit, orderBy, query, serverTimestamp, where, writeBatch } from 'firebase/firestore';
+import { doc, getDoc, orderBy, query, serverTimestamp, where, writeBatch } from 'firebase/firestore';
 import { db } from '../../lib/firebase';
 import { useCtx } from '../../app/AuthProvider';
 import { ROLES, tcol, tdoc } from '../../lib/tenant';
 import { audit, describeAction, withTeacherName } from '../../lib/audit';
-import { commitLogin, createAuthUser, list, sendSetPasswordEmail } from '../../lib/data';
-import { Alert, Badge, Button, Input, Loading, Modal, PageHeader, Table, Tabs, useAction, useAsync, useConfirm, useForm } from '../../components/ui';
+import { commitLogin, createAuthUser, emailNewLogin, list } from '../../lib/data';
+import { usePaged } from '../../lib/paged';
+import { Alert, Badge, Button, Input, Loading, Modal, PageHeader, Table, Tabs, useAction, useAsync, useConfirm, useForm, useToast } from '../../components/ui';
 import { collection } from 'firebase/firestore';
 
 export default function Users() {
@@ -38,7 +39,7 @@ function UserList() {
   const setActive = (u, active) =>
     action.run(async () => {
       const batch = writeBatch(db);
-      const auditId = audit(batch, { iid, uid }, active ? 'USER_REACTIVATED' : 'USER_DEACTIVATED', 'users', u.id, { role: u.role });
+      const auditId = audit(batch, { iid, uid }, active ? 'USER_REACTIVATED' : 'USER_DEACTIVATED', 'users', u.id, { name: u.displayName, role: u.role });
       batch.update(doc(db, 'users', u.id), { active, updatedAt: serverTimestamp(), auditId });
       await batch.commit();
       reload();
@@ -72,6 +73,7 @@ function UserList() {
 
 function CreateAdmin({ onClose }) {
   const { iid, uid } = useCtx();
+  const toast = useToast();
   const { values, bind } = useForm({ name: '', email: '' });
   const { busy, error, run } = useAction();
   const submit = (e) => {
@@ -80,13 +82,13 @@ function CreateAdmin({ onClose }) {
       const email = values.email.trim().toLowerCase();
       const newUid = await createAuthUser(email);
       const batch = writeBatch(db);
-      const auditId = audit(batch, { iid, uid }, 'USER_CREATED', 'users', newUid, { role: ROLES.COLLEGE_ADMIN });
+      const auditId = audit(batch, { iid, uid }, 'USER_CREATED', 'users', newUid, { name: values.name.trim(), role: ROLES.COLLEGE_ADMIN });
       batch.set(doc(db, 'users', newUid), {
         institutionId: iid, role: ROLES.COLLEGE_ADMIN, displayName: values.name.trim(), email, active: true,
         auditId, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
       });
       await commitLogin(batch, email);
-      await sendSetPasswordEmail(email).catch(() => {});
+      await emailNewLogin(email, toast);
       onClose(true);
     });
   };
@@ -108,15 +110,15 @@ function CreateAdmin({ onClose }) {
   );
 }
 
-const THING = { faculty: 'Faculty', students: 'Student', teachingAssignments: 'Teaching assignment', calendarEvents: 'Calendar event', academicYears: 'Academic year', auditLogs: 'Audit log', timetableSlots: 'Timetable period', announcements: 'Announcement', facultyAttendance: 'Faculty attendance', enrollments: 'Enrollment', exams: 'Exam', examSubjects: 'Exam paper', tasks: 'Posted assignment', timetableChanges: 'Timetable change', institutions: 'College settings', departments: 'Department', courses: 'Course', subjects: 'Subject', semesters: 'Semester', sections: 'Section' };
+const THING = { faculty: 'Faculty', students: 'Student', teachingAssignments: 'Teaching assignment', calendarEvents: 'Calendar event', academicYears: 'Academic year', auditLogs: 'Audit log', timetableSlots: 'Timetable period', announcements: 'Announcement', facultyAttendance: 'Faculty attendance', enrollments: 'Enrollment', exams: 'Exam', examSubjects: 'Exam paper', studentMarks: 'Marks of', studentAttendance: 'Attendance of', users: 'User', fees: 'Fee entry', libraries: 'Library', books: 'Library book', loans: 'Book loan', tasks: 'Posted assignment', timetableChanges: 'Timetable change', institutions: 'College settings', departments: 'Department', courses: 'Course', subjects: 'Subject', semesters: 'Semester', sections: 'Section' };
 const nameOf = (l) => l.metadata?.name || l.metadata?.title || l.metadata?.label || '';
 // Everything in the details except the name, as "key: value" text instead of raw JSON.
 const detail = (l) => Object.entries(l.metadata ?? {}).filter(([k, v]) => !['name', 'title', 'label'].includes(k) && v !== null && v !== '').map(([k, v]) => `${k.replace(/([A-Z])/g, ' $1').toLowerCase()}: ${v}`).join(', ');
 
 function AuditLog() {
   const { iid } = useCtx();
-  const { data, loading, error } = useAsync(async () => {
-    const logs = await list(query(tcol(iid, 'auditLogs'), orderBy('timestamp', 'desc'), limit(100)));
+  // 100 at a time: Next on the last page reads the older ones.
+  const { rows, loading, error, more, loadMore } = usePaged(() => query(tcol(iid, 'auditLogs'), orderBy('timestamp', 'desc')), [iid], async (logs) => {
     // Only the people these entries name: reading every user would cost a read per student on each visit.
     // A missing or foreign record is refused by the rules, so it just stays unnamed.
     const readEach = async (ids, ref) => Object.fromEntries(await Promise.all([...new Set(ids.filter(Boolean))]
@@ -127,12 +129,13 @@ function AuditLog() {
     ]);
     const teachers = Object.fromEntries(Object.entries(faculty).map(([id, f]) => [id, f?.name]));
     return logs.map((l) => ({ ...l, metadata: withTeacherName(l.metadata, teachers), who: people[l.actorUid]?.displayName || people[l.actorUid]?.email || 'Someone else' }));
-  }, [iid]);
+  }, 100);
   if (loading) return <Loading />;
   if (error) return <Alert kind="error">{error.message}</Alert>;
   return (
     <Table
-      rows={data}
+      rows={rows}
+      more={more} onMore={loadMore}
       empty="Nothing logged yet."
       columns={[
         { key: 'timestamp', label: 'When', text: (l) => l.timestamp?.toMillis?.() ?? 0, render: (l) => l.timestamp?.toDate?.().toLocaleString() ?? '' },

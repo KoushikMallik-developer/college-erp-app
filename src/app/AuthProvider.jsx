@@ -60,6 +60,7 @@ export function AuthProvider({ children }) {
       iid: profile?.institutionId,
       has: (feature) => featureOn(institution?.off, feature),
       today: () => todayIn(tz),
+      dateOf: (timestamp) => (timestamp ? todayIn(tz, timestamp.toDate()) : ''), // '' (before any date) when it was not recorded
       now: () => nowIn(tz),
       logout: () => signOut(auth),
     };

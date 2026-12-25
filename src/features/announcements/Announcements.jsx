@@ -6,6 +6,7 @@ import { ROLES, isAdminRole, tcol, tdoc } from '../../lib/tenant';
 import { audit } from '../../lib/audit';
 import { forAudience } from '../../lib/calc';
 import { list } from '../../lib/data';
+import { usePaged } from '../../lib/paged';
 import { Alert, Badge, Button, Input, Loading, Modal, PageHeader, Textarea, useAction, useAsync, useConfirm, useForm } from '../../components/ui';
 
 const AUDIENCES = [ROLES.COLLEGE_ADMIN, ROLES.FACULTY, ROLES.STUDENT];
@@ -16,12 +17,13 @@ const posted = (a) => a.publishedAt?.toDate?.().toLocaleDateString() ?? '';
 export function AnnouncementList({ limitTo = 50 }) {
   const { iid, role } = useCtx();
   const { data, loading, error } = useAsync(
-    () => list(query(tcol(iid, 'announcements'), where('status', '==', 'PUBLISHED'), orderBy('publishedAt', 'desc'), limit(limitTo))),
+    // shortcut: reads 15 to find the few this role may see; 15 in a row for other roles still hide an older one. Query by role if that happens.
+    () => list(query(tcol(iid, 'announcements'), where('status', '==', 'PUBLISHED'), orderBy('publishedAt', 'desc'), limit(Math.max(limitTo, 15)))),
     [iid],
   );
   if (loading) return <Loading />;
   if (error) return <Alert kind="error">{error.message}</Alert>;
-  const mine = data.filter((a) => forAudience(a, role));
+  const mine = data.filter((a) => forAudience(a, role)).slice(0, limitTo);
   if (!mine.length) return <p className="muted">No announcements.</p>;
   return mine.map((a) => (
     <article key={a.id} style={{ marginBottom: 12 }}>
@@ -41,7 +43,7 @@ export default function Announcements() {
 function AdminAnnouncements() {
   const { iid, uid } = useCtx();
   const [editing, setEditing] = useState(null);
-  const { data, loading, error, reload } = useAsync(() => list(query(tcol(iid, 'announcements'), orderBy('publishedAt', 'desc'), limit(50))), [iid]);
+  const { rows, loading, error, more, loadMore, reload } = usePaged(() => query(tcol(iid, 'announcements'), orderBy('publishedAt', 'desc')), [iid], undefined, 50);
   const action = useAction();
   const confirm = useConfirm();
 
@@ -70,7 +72,7 @@ function AdminAnnouncements() {
         <Button variant="primary" onClick={() => setEditing({})}>New announcement</Button>
       </PageHeader>
       <Alert kind="error">{error?.message || action.error}</Alert>
-      {loading ? <Loading /> : data.map((a) => (
+      {loading && !rows.length ? <Loading /> : rows.map((a) => (
         <div className="card" key={a.id}>
           <div className="row" style={{ justifyContent: 'space-between' }}>
             <h3>{a.title} <Badge kind={a.status === 'PUBLISHED' ? 'ok' : ''}>{a.status}</Badge></h3>
@@ -86,7 +88,8 @@ function AdminAnnouncements() {
           <p className="muted">For: {a.audienceRoles?.length ? a.audienceRoles.map((r) => AUDIENCE_NAME[r] ?? r).join(', ') : 'everyone'} · posted {posted(a)}</p>
         </div>
       ))}
-      {!loading && !data.length && <p className="muted">No announcements yet.</p>}
+      {!loading && !error && !rows.length && <p className="muted">No announcements yet.</p>}
+      {more && <Button disabled={action.busy} onClick={() => action.run(loadMore)}>Show older</Button>}
       {confirm.dialog}
       {editing && <Editor a={editing} onClose={(saved) => { setEditing(null); if (saved) reload(); }} />}
     </>

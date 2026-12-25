@@ -11,7 +11,7 @@ A web app that runs a college's daily work: students, staff, academics, timetabl
 - Let teachers record attendance and marks only for their own classes.
 - Let students and parents see their own information.
 - Keep each college's data separate.
-- Stay free to run on the Firebase Spark plan for a pilot.
+- Stay free to run on the Firebase Spark plan for a pilot of about 300 students. A full college needs the Blaze plan.
 
 **Not included:** online payments, admission applications, hostel, transport, payroll, placements, inventory, mobile store apps, push notifications, online exams, subscription billing, self-service college sign-up, custom domains or branding per college.
 
@@ -51,6 +51,7 @@ Enrollment = one student in one section for one semester.
 
 ### 3.3 Subjects
 - Added one at a time, or imported from CSV with the columns `courseCode, departmentCode, semester, name, code, maxMarks, passMarks`. Bad and existing rows are listed and skipped.
+- The same name and code cannot be added twice to one department and semester.
 
 ### 3.4 Teaching assignments
 - A subject in a section has one running teacher. Another can take over only after **End** or **Replace teacher**.
@@ -67,38 +68,40 @@ Enrollment = one student in one section for one semester.
 ## 4. Students and faculty
 
 - Create, edit, import from CSV (row by row results), export to CSV, deactivate.
-- Enrollment numbers are unique in a college, ignoring letter case, and cannot be changed. Employee codes are unique.
+- Enrollment numbers are unique in a college, ignoring letter case and treating "/" and "-" as the same, and cannot be changed. Employee codes are unique.
 - A login is created with the person. They set their own password from an email. One email is one login: a CSV row that repeats an email is refused. If saving the person fails, the new login is removed.
 - Export to CSV writes every row that matches the filters, not only the rows on screen.
-- Only an active student can be enrolled, and only into a semester of their own course and department. An admin can correct a student's course and department with Edit student.
+- Only an active student can be enrolled, and only into a semester of their own course and department. An admin can correct a student's course and department with Edit student; that withdraws them from a class of the old course or department.
 - A student or faculty member can be **deleted** only while they have no history. Otherwise deactivate them, which also blocks their login.
 - Deactivating a teacher shows "No teacher" on their classes until a replacement or reactivation.
-- **Promote a class** moves one section's students to another semester. If it stops part way, run it again.
+- **Promote a class** moves one section's students to another semester. Start with the highest semester, so each section is empty when the next class arrives; the app warns when it is not. If it stops part way, run it again.
 - Documents: PDF, JPEG or PNG, at most 900 KB each, 5 per student and 5 per faculty member. Large photos are shrunk in the browser.
 - **Parent login:** an admin creates it on the student's page.
 
 ## 5. Timetable
 
 - A week of Monday to Saturday, with numbered periods and start and end times.
-- No room, teacher or section can be booked twice in one period. A room or teacher also cannot be booked twice at overlapping clock times.
-- **Generate** asks when the college starts and ends and how long a class is. It fills empty periods, or replaces the week, and reports classes it could not place.
-- **One-day change:** cancel a class or name a substitute for one date. The substitute's own classes are not checked for a clash.
+- No room, teacher or section can be booked twice in one period. They also cannot be booked twice at overlapping clock times.
+- **Generate** asks when the college starts and ends and how long a class is. It fills empty periods, or replaces the week, and reports classes it could not place. When it fills, a period the section already uses keeps its time, and periods that would then overlap are refused.
+- **One-day change:** cancel a class or name a substitute for one date. The substitute's own classes are not checked for a clash. A class with a change still to come cannot move to another day, period, room or teacher until that date is set back to normal.
 - Students and faculty get an on-screen message before, at the start of, and after a class, only while the app is open.
 
 ## 6. Attendance
 
 - A teacher marks Present, Absent or Leave for their class, date and period.
 - Percentage = present / (present + absent). Leave is not counted.
-- A correction to a saved mark is logged in the audit log.
-- Students see how many classes they must attend to reach 75%, or how many they may still miss.
+- A correction to a saved mark is logged in the audit log. Attendance cannot be taken for a future date.
+- Students and parents see how many classes must be attended to reach 75%, or how many may still be missed. The overall percentage and this advice count the current semester. Subjects of earlier semesters stay listed. The report card and the admin's By student view count every semester.
+- A class report lists all students of a running class. For an ended class it lists those marked in it in the chosen dates.
 - Admins record faculty attendance, and can list students under 75% and print the report.
 
 ## 7. Exams and results
 
-- An admin creates an exam for a semester and adds papers with maximum and pass marks (maximum above 0, pass from 0 to the maximum), and optional date, time and room.
+- An admin creates an exam for a semester and adds papers with maximum and pass marks (maximum above 0, pass from 0 to the maximum), and optional date, time and room. An exam cannot end before it starts, and neither can a paper.
 - Faculty enter marks one class at a time: a teacher of the same subject in several sections picks each in turn.
-- Teachers enter marks for their own classes, for students enrolled in that class. A missing student is marked absent.
-- Results can be published only when every enrolled student has a mark for every paper. Marks are locked after publishing. Unpublish to correct them; publishing again removes the results of students who are no longer in the class. If a class's teacher was replaced, the new teacher cannot change the earlier marks: an admin sees them under **Check for missing marks** and can remove them to be entered again.
+- Teachers enter marks for their own classes, for students enrolled in that class. A missing student is marked absent. A correction to saved marks is logged in the audit log with the old and new marks.
+- A semester is used again every year. An exam counts the students who are in it now, and a class that finished it only after the exam was held or created. An exam that was published and opened again keeps its own students: those with a result or marks.
+- Results can be published only when each of those students has a mark for every paper. Marks are locked after publishing. Unpublish to correct them; publishing again removes the results of students who are no longer in the class. If a class's teacher was replaced, the new teacher cannot change the earlier marks: an admin sees them under **Check for missing marks** and can remove them to be entered again.
 - Students see only their own published results, with SGPA per exam and CGPA overall. Grade points are set in college settings. All papers weigh the same.
 - Students can print a hall ticket.
 
@@ -106,10 +109,10 @@ Enrollment = one student in one section for one semester.
 
 | Module | Rules |
 |---|---|
-| Assignments | A teacher posts a task with a due date and optional link. Students submit a link and may replace it until the due date. A posted task cannot be edited |
-| Class materials | The teacher or an admin uploads files (20 per class). Enrolled students read them |
+| Assignments | A teacher posts a task with a due date and optional link. Students see tasks due from the day they joined the section. They submit a link and may replace it until the due date. A posted task cannot be edited |
+| Class materials | The teacher or an admin uploads files (20 per class). Enrolled students read them. Admins see running classes, and ended ones on request |
 | Fees | A ledger of charges and payments. Entries cannot be edited or deleted. No online payment |
-| Library | Created by an admin, with its own librarian login. 14-day loans, at most 3 per student per library, no fines. Books and loans are listed 15 at a time; books are searched by the start of the title |
+| Library | Created by an admin, with its own librarian login. 14-day loans, at most 3 per student per library, no fines. Books and loans are listed 15 at a time; books are searched by the start of the title. A returned book is found by its accession code |
 | Requests | Students and faculty file leave or concerns. An admin approves, rejects with a reason, resolves or revokes. Approved leave does not change attendance |
 | Calendar | Holidays, exams and events, with optional sign-up |
 | Announcements | Posted by admins to chosen roles. A parent sees what students see. The role choice filters the screen only |
@@ -124,4 +127,4 @@ A Platform Admin can switch any module off for a college (timetable, attendance,
 - **Quota:** reads and writes must stay small, because all colleges share the free daily limits.
 - **Devices:** works on phones and desktops, light and dark theme, keyboard use, readable contrast.
 - **Offline:** the app shell opens offline. Data needs a connection.
-- **Backup:** there is no automatic backup. A Super Admin downloads CSV files from college settings. Uploaded files and sign-in accounts are not in them.
+- **Backup:** there is no automatic backup. A Super Admin downloads CSV files from college settings; the app asks first when that would use much of the shared daily reads. Uploaded files and sign-in accounts are not in them.

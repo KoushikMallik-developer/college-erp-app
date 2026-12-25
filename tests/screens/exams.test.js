@@ -25,6 +25,10 @@ describe('exams, by an admin', () => {
     await fill('Type', 'Final');
     await fill('Semester', 'sem1');
     await fill('Start date', '2026-11-01');
+    await fill('End date', '2026-10-31');
+    await submit();
+    expect(text()).toContain('The end date is before the start date.');
+    expect(db.under(c('exams'))).toHaveLength(0);
     await fill('End date', '2026-11-09');
     await submit();
     const [made] = db.under(c('exams'));
@@ -86,7 +90,15 @@ describe('exams, by an admin', () => {
     expect(audits()).toContain('MARKS_RECORD_REMOVED');
   });
 
-  it('refuses a paper whose pass marks are above its maximum', async () => {
+  it('offers only the subjects of the exam department and semester, with their codes', async () => {
+    const other = (extra) => ({ ...db.read(c('subjects/sub1')), code: 'EC101', ...extra });
+    db.seed({ [c('exams/e1')]: exam(), [c('subjects/x1')]: other({ departmentId: 'd2' }), [c('subjects/x2')]: other({ semesterNumber: 2 }) });
+    await manage();
+    await click('Add paper');
+    expect(options('Subject').slice(1)).toEqual(['Algebra (MA101)', 'Physics (PH101)']);
+  });
+
+  it('refuses a paper whose pass marks are above its maximum, or that ends before it starts', async () => {
     db.seed({ [c('exams/e1')]: exam() });
     await manage();
     await click('Add paper');
@@ -95,7 +107,15 @@ describe('exams, by an admin', () => {
     await fill('Pass marks', '60');
     await submit();
     expect(dialog().textContent).toContain('pass marks from 0 up to the max marks');
+    await fill('Pass marks', '20');
+    await fill('Starts', '11:00');
+    await fill('Ends', '10:00');
+    await submit();
+    expect(dialog().textContent).toContain('The paper must end after it starts.');
     expect(db.read(c('examSubjects/e1_sub1'))).toBeUndefined();
+    await fill('Ends', '12:00');
+    await submit();
+    expect(db.read(c('examSubjects/e1_sub1'))).toMatchObject({ startTime: '11:00', endTime: '12:00' });
   });
 
   it('lets an admin remove marks left by a replaced teacher', async () => {
@@ -193,13 +213,34 @@ describe('marks entry, by a teacher', () => {
     expect(db.read(c('studentMarks/e1_sub1_s1'))).toMatchObject({ marks: 75, enteredBy: 'teacher', assignmentId: 'a1' });
     expect(db.read(c('studentMarks/e1_sub1_s2'))).toMatchObject({ marks: 0, absent: true });
     expect(field('Marks for Diya Patel').disabled).toBe(true);
+    await fill('Marks for Aarav Sharma', '75'); // the same marks typed again are not a correction
+    await click('Save marks');
+    expect(text()).toContain('Nothing changed.');
+    expect(audits()).not.toContain('MARKS_EDIT');
     await fill('Marks for Aarav Sharma', '76');
+    await fill('Diya Patel absent', false);
+    await fill('Marks for Diya Patel', '0');
     await click('Save marks');
     expect(db.read(c('studentMarks/e1_sub1_s1')).marks).toBe(76);
+    expect(db.under(c('auditLogs')).filter((a) => a.action === 'MARKS_EDIT').map((a) => a.metadata)).toEqual([
+      { name: 'Aarav Sharma', paper: 'Algebra — Mid-term', old: 75, new: 76 }, { name: 'Diya Patel', paper: 'Algebra — Mid-term', old: 'Absent', new: 0 }]);
     db.failOn({ op: 'update', path: /studentMarks/ });
     await fill('Marks for Aarav Sharma', '77');
     await click('Save marks');
     expect(text()).toContain('an admin can remove those under Exams');
+  });
+
+  it('still takes marks after the class was promoted, but not for a withdrawn student', async () => {
+    seedExam({
+      [c('enrollments/s1_sem1')]: { ...db.read(c('enrollments/s1_sem1')), status: 'COMPLETED' },
+      [c('enrollments/s2_sem1')]: { ...db.read(c('enrollments/s2_sem1')), status: 'WITHDRAWN' },
+    });
+    await open();
+    await fill('Paper', 'e1_sub1|a1');
+    expect(text()).not.toContain('Diya Patel');
+    await fill('Marks for Aarav Sharma', '75');
+    await click('Save marks');
+    expect(db.read(c('studentMarks/e1_sub1_s1')).marks).toBe(75);
   });
 
   it('offers every section the teacher takes for the subject', async () => {
@@ -237,6 +278,47 @@ describe('marks entry, by a teacher', () => {
   });
 });
 
+describe('a semester that the next class uses again', () => {
+  const day = (iso) => db.Timestamp.fromDate(new Date(`${iso}T09:00:00Z`));
+  const finished = (id, name, on) => ({ [c(`enrollments/${id}_sem1`)]: { studentId: id, studentName: name, enrollmentNumber: id, semesterId: 'sem1', sectionId: 'sec1', status: 'COMPLETED', updatedAt: day(on) } });
+  const marked = (...ids) => Object.fromEntries(ids.map((id) => [c(`studentMarks/e1_sub1_${id}`), mark(id, 55)]));
+  const made = (on, extra) => ({ [c('exams/e1')]: exam({ createdAt: day(on), ...extra }) });
+  const publish = async () => { await click('Publish results'); await confirmWith('Publish'); return db.under(c('results')).map((r) => r.studentId).sort(); };
+
+  it("does not wait for marks of last year's class, and does not show it to the teacher", async () => {
+    seedExam({ ...made('2026-09-05'), ...finished('p1', 'Last Year', '2026-05-30'), ...marked('s1', 's2') });
+    await show(h(Exams), { as: 'teacher' });
+    await fill('Exam (open for marks)', 'e1');
+    await fill('Paper', 'e1_sub1|a1');
+    expect(text()).toContain('Aarav Sharma');
+    expect(text()).not.toContain('Last Year');
+    await manage();
+    expect(text()).toContain('2 students × 1 papers: 2 of 2 marks entered.');
+    expect(await publish()).toEqual(['s1', 's2']);
+  });
+
+  it('still counts a class that moved on after the exam was held', async () => {
+    seedExam({ ...made('2026-09-05'), ...finished('s1', 'Aarav Sharma', '2026-12-20'), ...finished('s2', 'Diya Patel', '2026-12-20'), ...marked('s1', 's2') });
+    await manage();
+    expect(text()).toContain('2 students × 1 papers: 2 of 2 marks entered.');
+    expect(await publish()).toEqual(['s1', 's2']);
+  });
+
+  it('publishes a corrected old exam again for the students of that time, not for the class there now', async () => {
+    seedExam({ ...made('2026-02-10', { startDate: '2026-03-01' }), ...finished('p1', 'Last Year', '2026-05-30'), ...marked('p1'), [c('results/e1_p1')]: { examId: 'e1', studentId: 'p1', total: 50 } });
+    await manage();
+    expect(text()).toContain('1 students × 1 papers: 1 of 1 marks entered.');
+    expect(await publish()).toEqual(['p1']);
+    expect(db.read(c('results/e1_p1')).total).toBe(55);
+  });
+
+  it('says why an exam has no students', async () => {
+    seedExam({ ...made('2026-09-05'), ...finished('s1', 'Aarav Sharma', '2026-08-30'), ...finished('s2', 'Diya Patel', '2026-08-30') });
+    await manage();
+    expect(text()).toContain('Nobody is in this semester. A class that finished it before the exam is not counted.');
+  });
+});
+
 describe('a student', () => {
   const result = { examId: 'p1', studentId: 's1', total: 80, maxTotal: 100, percentage: 80, passed: true, subjects: [{ name: 'Algebra', marks: 80, maxMarks: 100, passMarks: 40, absent: false }, { name: 'Physics', marks: 0, maxMarks: 100, passMarks: 40, absent: true }] };
 
@@ -259,12 +341,14 @@ describe('a student', () => {
       [c('exams/p1')]: exam({ name: 'Finals', status: 'PUBLISHED' }), [c('results/p1_s1')]: result,
       [c('exams/p2')]: exam({ name: 'Unit test', status: 'PUBLISHED' }), [c('results/p2_s1')]: { ...result, examId: 'p2', passed: false },
       [c('exams/p3')]: exam({ name: 'Not mine', status: 'PUBLISHED' }),
+      [c('exams/p4')]: exam({ semesterId: 'sem2', status: 'PUBLISHED' }),
     });
     await show(h(Exams), { as: 'parent' });
     expect(text()).toContain('across 2 exams');
     expect(text()).toContain('Absent');
     expect(text()).toContain('FAIL');
     expect(text()).not.toContain('Not mine');
+    expect(db.reads).not.toContain(c('exams/p4')); // another class's exam is not even read: every student opens this on results day
     window.print = vi.fn();
     await click('Print / save as PDF');
     expect(window.print).toHaveBeenCalled();

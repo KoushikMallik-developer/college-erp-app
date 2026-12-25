@@ -5,8 +5,8 @@ import { useLive } from '../lib/liveContext';
 import { Timestamp, getCountFromServer, getDoc, limit, orderBy, query, serverTimestamp, setDoc, where } from 'firebase/firestore';
 import { useCtx } from '../app/AuthProvider';
 import { tcol, tdoc, isAdminRole, ROLES } from '../lib/tenant';
-import { currentEnrollment, forAudience } from '../lib/calc';
-import { list } from '../lib/data';
+import { forAudience } from '../lib/calc';
+import { currentClass, list } from '../lib/data';
 import { stash } from '../lib/stash';
 import { Button, Modal, iconBtn, linkList } from './ui';
 
@@ -44,9 +44,9 @@ async function loadNotices({ iid, uid, role, profile, has }) {
   const admin = isAdminRole(role);
   const items = [];
 
-  const recent = has('announcements') ? await list(query(tcol(iid, 'announcements'), where('status', '==', 'PUBLISHED'), orderBy('publishedAt', 'desc'), limit(3))) : [];
-  const fresh = recent.filter((a) => a.publishedAt?.toDate() > since('announcementsSeenAt') && forAudience(a, role));
-  if (fresh.length) items.push({ key: 'announcementsSeenAt', to: '/announcements', n: fresh.length, text: `${plural(fresh.length, 'new announcement', 'new announcements')}${fresh.length === 3 ? ' or more' : ''}` });
+  const recent = has('announcements') ? await list(query(tcol(iid, 'announcements'), where('status', '==', 'PUBLISHED'), where('publishedAt', '>', Timestamp.fromDate(since('announcementsSeenAt'))), orderBy('publishedAt', 'desc'), limit(15))) : [];
+  const fresh = recent.filter((a) => forAudience(a, role));
+  if (fresh.length) items.push({ key: 'announcementsSeenAt', to: '/announcements', n: fresh.length, text: `${plural(fresh.length, 'new announcement', 'new announcements')}${recent.length === 15 ? ' or more' : ''}` });
 
   const events = has('calendar') ? await count(query(tcol(iid, 'calendarEvents'), where('createdAt', '>', Timestamp.fromDate(since('eventsSeenAt'))))) : 0;
   if (events) items.push({ key: 'eventsSeenAt', to: '/calendar', n: events, text: plural(events, 'new calendar event', 'new calendar events') });
@@ -61,7 +61,7 @@ async function loadNotices({ iid, uid, role, profile, has }) {
     if (role === ROLES.STUDENT && has('exams')) {
       // publishedAt is cleared when results are unpublished, so only live results count.
       // Only the student's own semester counts, not every exam in the college.
-      const enrolled = currentEnrollment(await list(query(tcol(iid, 'enrollments'), where('studentId', '==', profile.studentId), where('status', '==', 'ACTIVE'))));
+      const enrolled = await currentClass(iid, profile.studentId);
       const results = enrolled ? await count(query(tcol(iid, 'exams'), where('semesterId', '==', enrolled.semesterId), where('publishedAt', '>', Timestamp.fromDate(since('resultsSeenAt'))))) : 0;
       if (results) items.push({ key: 'resultsSeenAt', to: '/exams', n: results, text: plural(results, 'new result published', 'new results published') });
     }

@@ -9,6 +9,7 @@ const { default: Students } = await import('../../src/features/students/Students
 const { default: StudentDetail } = await import('../../src/features/students/StudentDetail.jsx');
 const { default: Academics } = await import('../../src/features/academics/Academics.jsx');
 const { default: Timetable } = await import('../../src/features/academics/Timetable.jsx');
+const { default: Assignments } = await import('../../src/features/assignments/Assignments.jsx');
 const { default: Colleges } = await import('../../src/features/platform/Colleges.jsx');
 
 setup();
@@ -62,6 +63,33 @@ describe('logins', () => {
     expect(db.read('institutions/newc')).toBeTruthy();
     expect(dialog()).toBeNull();
     expect(text()).toContain('the email did not go');
+  });
+});
+
+describe('a password email that does not go', () => {
+  it('is said for one new login', async () => {
+    await show(h(StudentDetail), { path: '/students/s1', route: '/students/:id' });
+    await click('Parent login');
+    await fill("Parent's name", 'Pia');
+    await fill("Parent's email", 'pia@demo.test');
+    sendPasswordResetEmail.mockRejectedValueOnce(new Error('quota'));
+    await submit();
+    expect(text()).toContain('the email did not go to pia@demo.test');
+  });
+
+  it('is listed by row after an import, and the row still counts as imported', async () => {
+    await show(h(Students));
+    await click('Import CSV');
+    await fill('Course (for every row)', 'B.Sc.');
+    await fill('Department (for every row)', 'Mathematics');
+    expect(text()).toContain('150 password emails a day');
+    await pickFile(dialog().querySelector('input[type=file]'), fileOf(`${HEAD}\nN1,One,one@demo.test,,2026-07-01,2026-2030\nN2,Two,two@demo.test,,2026-07-01,2026-2030`, 's.csv'));
+    sendPasswordResetEmail.mockResolvedValueOnce().mockRejectedValueOnce(new Error('quota'));
+    await click('Import', dialog());
+    await settle(20);
+    expect(text()).toContain('2 imported, 0 not imported.');
+    expect(text()).toContain('Row 3: Saved, but the email did not go to two@demo.test.');
+    expect(text()).not.toContain('Row 2:');
   });
 });
 
@@ -130,6 +158,53 @@ describe('clock time clashes', () => {
     await submit();
     expect(dialog().textContent).toContain('The teacher is already booked from 12:00 to 12:50');
   });
+
+  it('refuses a second class for the section at that time, with another teacher and room', async () => {
+    await show(h(Timetable));
+    await fill('Section', 'sec1');
+    await click('Add slot Mon period 6');
+    await fill('Subject and teacher', 'a2');
+    await fill('Room', 'Lab 9');
+    await fill('Period starts', '10:30');
+    await fill('Period ends', '10:55');
+    await submit();
+    expect(dialog().textContent).toContain('The section is already booked from 10:00 to 10:50');
+  });
+});
+
+describe('moving a period that has a one-day change', () => {
+  const change = (date) => db.seed({ [c(`timetableChanges/${date}_t2`)]: { date, slotId: 't2', type: 'SUBSTITUTE', facultyId: 'f2', substituteFacultyId: 'f1' } });
+  const move = async () => { await show(h(Timetable)); await fill('Section', 'sec1'); await click('Physics'); await fill('Day', '4'); await submit(); };
+
+  it('is refused while the change is still to come', async () => {
+    change('2026-09-14');
+    await move();
+    expect(dialog().textContent).toContain('This class has a one-day change on 2026-09-14.');
+    expect(db.read(c('timetableSlots/t2')).dayOfWeek).toBe(1);
+  });
+
+  it('works when the change is in the past', async () => {
+    change('2026-08-31');
+    await move();
+    expect(db.read(c('timetableSlots/t2')).dayOfWeek).toBe(4);
+  });
+});
+
+describe('failures that must be said', () => {
+  it('when the timetable cannot read its sections', async () => {
+    db.failOn({ op: 'list', path: /\/sections$/, code: 'unavailable', message: 'offline' });
+    await show(h(Timetable));
+    expect(text()).toContain('offline');
+  });
+
+  it('when a posted assignment is not deleted', async () => {
+    db.seed({ [c('tasks/k1')]: { title: 'Essay', facultyId: 'f1', dueDate: '2026-09-20' } });
+    db.failOn({ op: 'delete', path: /\/tasks\//, code: 'unavailable', message: 'offline' });
+    await show(h(Assignments), { as: 'teacher' });
+    await click('Delete');
+    await click('Delete', dialog());
+    expect(text()).toContain('offline');
+  });
 });
 
 describe('generating a week', () => {
@@ -144,8 +219,25 @@ describe('generating a week', () => {
     await fill('College ends', '12:50');
     await fill('Classes per week for Algebra', '5');
     await fill('Classes per week for Physics', '0');
+    await fill(/Remove this section's current timetable/, true); // or period 1 would keep the section's own 10:00
     await submit();
     expect(dialog().textContent).toContain('Only 4 of 5 classes could be placed');
+  });
+
+  it('gives a period the time the section already uses for it, and refuses periods that would overlap', async () => {
+    await show(h(Timetable));
+    await fill('Section', 'sec1'); // Monday has period 1 at 10:00-10:50 and period 2 at 11:00-11:50
+    await click('Generate automatically');
+    await fill('Rooms', 'R105');
+    await submit();
+    expect(dialog().textContent).toContain('Period 3 (10:30–11:15) would start before period 2 (11:00–11:50) ends');
+    await fill('College ends', '10:30');
+    await submit();
+    await click('Save timetable', dialog());
+    await settle(20);
+    const times = (period) => new Set(db.under(c('timetableSlots')).filter((s) => s.period === period).map((s) => `${s.startTime}-${s.endTime}`));
+    expect(db.under(c('timetableSlots')).length).toBeGreaterThan(2);
+    expect([...times(1), ...times(2)]).toEqual(['10:00-10:50', '11:00-11:50']);
   });
 });
 
@@ -187,6 +279,22 @@ describe('editing a student', () => {
     expect(db.read(c('enrollments/s1_sem1')).status).toBe('WITHDRAWN');
     expect(db.read(c('enrollments/s2_sem1')).status).toBe('ACTIVE');
     expect(db.paths().some((p) => p.startsWith(c('auditLogs/')) && db.read(p).metadata?.oldCourseId === 'c1')).toBe(true);
+  });
+
+  it('withdraws the old class when only the department changes, but not one that serves every department', async () => {
+    db.seed({
+      [c('departments/d2')]: { name: 'History', code: 'HIS', courseId: 'c1', status: 'ACTIVE' },
+      [c('students/s1')]: { ...db.read(c('students/s1')), courseId: 'c1', departmentId: 'd1' },
+      [c('semesters/shared')]: { name: 'Shared', courseId: 'c1', number: 3, status: 'ACTIVE' },
+      [c('enrollments/s1_shared')]: { studentId: 's1', studentName: 'Aarav Sharma', semesterId: 'shared', sectionId: 'x', status: 'ACTIVE' },
+    });
+    await show(h(Students));
+    await click('Edit', row('Aarav Sharma'));
+    await fill('Department', 'History');
+    await submit();
+    expect(db.read(c('students/s1')).departmentId).toBe('d2');
+    expect(db.read(c('enrollments/s1_sem1')).status).toBe('WITHDRAWN');
+    expect(db.read(c('enrollments/s1_shared')).status).toBe('ACTIVE');
   });
 
   it('asks for a department when only the course was changed', async () => {
